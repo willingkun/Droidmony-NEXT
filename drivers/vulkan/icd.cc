@@ -241,10 +241,72 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
 // ---- entry points ----
 // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
 // Huawei's GPU keeps their order by itself, others only where the pipeline asks for it; without it icons and other paths vanish.
-static VkShaderModule fetchers[256]; static u32 fetch_hi; static struct Cnt{ int v; void operator++(int){ __atomic_add_fetch(&v,1,__ATOMIC_ACQ_REL); } void operator--(int){ __atomic_sub_fetch(&v,1,__ATOMIC_ACQ_REL); } operator int(){ return __atomic_load_n(&v,__ATOMIC_ACQUIRE); } } nfetch;
-API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ for(u32 idx=0;idx<256;idx++){ VkShaderModule z=VK_NULL_HANDLE; if(__atomic_compare_exchange_n(&fetchers[idx],&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)){ u32 hi=__atomic_load_n(&fetch_hi,__ATOMIC_RELAXED); while(idx+1>hi&&!__atomic_compare_exchange_n(&fetch_hi,&hi,idx+1,false,__ATOMIC_RELEASE,__ATOMIC_RELAXED)){} nfetch++; break; } } break; } return r; }
-API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ if(m&&nfetch){ u32 hi=__atomic_load_n(&fetch_hi,__ATOMIC_ACQUIRE); for(u32 i=0;i<hi;i++)if(__atomic_load_n(&fetchers[i],__ATOMIC_ACQUIRE)==m){ __atomic_store_n(&fetchers[i],(VkShaderModule)VK_NULL_HANDLE,__ATOMIC_RELEASE); nfetch--; } } D(vkDestroyShaderModule)(d,m,a); }
-API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){ if(!nfetch||n>16)return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o); u32 hi=__atomic_load_n(&fetch_hi,__ATOMIC_ACQUIRE); VkGraphicsPipelineCreateInfo k[16]; VkPipelineColorBlendStateCreateInfo b[16]; for(u32 i=0;i<n;i++){ k[i]=ci[i]; bool reads=false; for(u32 j=0;j<k[i].stageCount&&!reads;j++)if(k[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&k[i].pStages[j].module){ VkShaderModule fm=k[i].pStages[j].module; for(u32 t=0;t<hi;t++)if(__atomic_load_n(&fetchers[t],__ATOMIC_ACQUIRE)==fm){ reads=true; break; } } if(reads&&k[i].pColorBlendState){ b[i]=*k[i].pColorBlendState; b[i].flags|=VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT; k[i].pColorBlendState=&b[i]; } } return D(vkCreateGraphicsPipelines)(d,pc,n,k,a,o); }
+// 升级为 2048 槽哈希表并移除 n>16 截断：浏览器、平板笔记等大型应用创建大量着色器或批量管线时不再丢失光栅化顺序访问标志
+enum { FETCH_CAP=2048, FETCH_MASK=FETCH_CAP-1 };
+static VkShaderModule fetchers[FETCH_CAP]; static Lock fetch_l; static int nfetch;
+static inline u32 fhash(VkShaderModule m){ u64 v=(u64)m; return (u32)((v>>4)^(v>>15)^(v>>26))&FETCH_MASK; }
+static void fetch_add(VkShaderModule m){
+  if(!m)return;
+  fetch_l.lock();
+  u32 h=fhash(m);
+  for(u32 i=0;i<FETCH_CAP;i++){
+    u32 idx=(h+i)&FETCH_MASK;
+    if(fetchers[idx]==m){ fetch_l.unlock(); return; }
+    if(!fetchers[idx]){ fetchers[idx]=m; __atomic_add_fetch(&nfetch,1,__ATOMIC_RELEASE); fetch_l.unlock(); return; }
+  }
+  fetch_l.unlock();
+}
+static void fetch_del(VkShaderModule m){
+  if(!m||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return;
+  fetch_l.lock();
+  u32 h=fhash(m);
+  for(u32 i=0;i<FETCH_CAP;i++){
+    u32 idx=(h+i)&FETCH_MASK;
+    if(!fetchers[idx])break;
+    if(fetchers[idx]==m){
+      fetchers[idx]=VK_NULL_HANDLE;
+      __atomic_sub_fetch(&nfetch,1,__ATOMIC_RELEASE);
+      // 后向移位修补开放寻址链，防止后续探测提前断链
+      u32 hole=idx;
+      for(u32 j=(idx+1)&FETCH_MASK;fetchers[j];j=(j+1)&FETCH_MASK){
+        u32 ideal=fhash(fetchers[j]);
+        if(((j-ideal)&FETCH_MASK)>=((j-hole)&FETCH_MASK)){ fetchers[hole]=fetchers[j]; fetchers[j]=VK_NULL_HANDLE; hole=j; }
+      }
+      break;
+    }
+  }
+  fetch_l.unlock();
+}
+static bool fetch_has(VkShaderModule m){
+  if(!m||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return false;
+  fetch_l.lock();
+  u32 h=fhash(m); bool found=false;
+  for(u32 i=0;i<FETCH_CAP;i++){
+    u32 idx=(h+i)&FETCH_MASK;
+    if(!fetchers[idx])break;
+    if(fetchers[idx]==m){ found=true; break; }
+  }
+  fetch_l.unlock();
+  return found;
+}
+API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ fetch_add(*o); break; } return r; }
+API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ fetch_del(m); D(vkDestroyShaderModule)(d,m,a); }
+API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){
+  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  VkGraphicsPipelineCreateInfo k_stk[16]; VkPipelineColorBlendStateCreateInfo b_stk[16];
+  VkGraphicsPipelineCreateInfo*k=n<=16?k_stk:(VkGraphicsPipelineCreateInfo*)calloc(n,sizeof(*k));
+  VkPipelineColorBlendStateCreateInfo*b=n<=16?b_stk:(VkPipelineColorBlendStateCreateInfo*)calloc(n,sizeof(*b));
+  if(!k||!b){ if(k!=k_stk)free(k); if(b!=b_stk)free(b); return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o); }
+  bool patched=false;
+  for(u32 i=0;i<n;i++){
+    k[i]=ci[i]; bool reads=false;
+    for(u32 j=0;j<k[i].stageCount&&!reads;j++)if(k[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&fetch_has(k[i].pStages[j].module))reads=true;
+    if(reads&&k[i].pColorBlendState){ b[i]=*k[i].pColorBlendState; b[i].flags|=VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT; k[i].pColorBlendState=&b[i]; patched=true; }
+  }
+  VkResult r=D(vkCreateGraphicsPipelines)(d,pc,n,patched?k:ci,a,o);
+  if(k!=k_stk)free(k); if(b!=b_stk)free(b);
+  return r;
+}
 
 // Smaller and smaller copies of a picture (its mip levels): DDGR halves the sides until both are 0, although a side is never less than 1. For a picture of 150 x 1250 the ninth level is asked for as 0 x 4.
 // Turnip takes the last column to be 0-1, the GPU writes 16384 pixels a row far behind the picture and hangs, and with it HarmonyOS' whole screen (the clock's list did it). A side of 0 becomes 1; what cannot be put right is left out.

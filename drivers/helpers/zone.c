@@ -7,9 +7,11 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <termios.h>
 #include <time.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -35,4 +37,16 @@ static void line(char*b){ int p,c,g; if(!strcmp(b,"OFF")){ power("shutdown"); re
 int main(int n,char**a){ const char*f=n>1?a[1]:"msh.clock"; static char cmd[8192]; if(!strcmp(f,"msh.clock")){ int c=open("/proc/cmdline",O_RDONLY); ssize_t k=c<0?0:read(c,cmd,sizeof cmd-1); if(c>=0)close(c); (void)k; f=strstr(cmd,"msh.clock="); if(!f)return 0; f+=10; cmd[(f-cmd)+strcspn(f," \n")]=0; }
   lib=dlopen("libtime_client.z.so",RTLD_NOW); if(!lib)lib=dlopen("/system/lib64/platformsdk/libtime_client.z.so",RTLD_NOW); if(!lib){ printf("%s\n",dlerror()); return 1; }
   int t=open(f,O_RDWR|O_NOCTTY|O_CLOEXEC); if(t>=0&&isatty(t)){ struct termios o; tcgetattr(t,&o); cfmakeraw(&o); tcsetattr(t,TCSANOW,&o); (void)!write(t,"HERE\n",5); struct group*g=getgrnam("dsmm_service"); if(g&&!fchown(t,0,g->gr_gid))fchmod(t,0660); /* it tells the other end about the developer mode on the same line (chip/teec.c) */ char b[256]; unsigned k=0; for(;;){ char c; ssize_t r=read(t,&c,1); while(waitpid(-1,0,WNOHANG)>0); if(r<=0){ sleep(1); continue; } if(c=='\n'){ b[k]=0; line(b); k=0; } else if(k<255)b[k++]=c; } }
-  if(t>=0)close(t); for(;;sleep(3)){ char b[128]; int d=open(f,O_RDONLY|O_CLOEXEC); if(d<0)continue; ssize_t k=read(d,b,127); close(d); if(k>0){ b[k]=0; line(b); } } }
+  if(t>=0)close(t);
+  char dir[256]="/dev/msh"; const char*sl=strrchr(f,'/'); if(sl&&sl>f&&(size_t)(sl-f)<sizeof dir){ memcpy(dir,f,(size_t)(sl-f)); dir[sl-f]=0; }
+  int infd=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);
+  int wd=infd>=0?inotify_add_watch(infd,dir,IN_CLOSE_WRITE|IN_MOVED_TO|IN_CREATE):-1;
+  for(;;){
+    char b[128]; int d=open(f,O_RDONLY|O_CLOEXEC);
+    if(d>=0){ ssize_t k=read(d,b,127); close(d); if(k>0){ b[k]=0; line(b); } }
+    if(infd>=0&&wd<0)wd=inotify_add_watch(infd,dir,IN_CLOSE_WRITE|IN_MOVED_TO|IN_CREATE);
+    if(wd>=0){
+      struct pollfd p={infd,POLLIN,0};
+      if(poll(&p,1,have[0]?60000:3000)>0){ char drain[512]; while(read(infd,drain,sizeof drain)>0){} }
+    } else sleep(have[0]?30:3);
+  } }

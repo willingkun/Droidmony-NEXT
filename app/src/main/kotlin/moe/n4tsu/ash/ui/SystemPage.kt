@@ -19,7 +19,11 @@ import java.io.File
     if (ask == "serial") Sure(t(R.string.new_serial_number), t(R.string.harmonyos_makes_its_device_number), t(R.string.make_a_new_one), true, { ask = null }) { set(Identity.SERIAL, Identity.serial()) }
     if (zones) Zones(s[Settings.ZONE], { zones = false }) { zones = false; set(Settings.ZONE, it) }
     Page(t(R.string.system_device), back, d.name) { p -> Column(p) {
-        if (l.on(d.id)) Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, MaterialTheme.colorScheme.secondaryContainer) { Row(Modifier.padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp)) { Sign(R.drawable.ic_info); Text(t(R.string.harmonyos_is_running_identity_display), style = MaterialTheme.typography.bodyMedium) } }
+        if (l.on(d.id)) Surface(Modifier.fillMaxWidth(), androidx.compose.foundation.shape.RoundedCornerShape(18.dp), MaterialTheme.colorScheme.primaryContainer) { Row(Modifier.padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Sign(R.drawable.ic_info, tint = MaterialTheme.colorScheme.primary); Text(t(R.string.harmonyos_is_running_identity_display), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer) } }
+        Group(t(R.string.performance_and_power), t(R.string.performance_mode_note)) {
+            choice(R.drawable.ic_bolt, t(R.string.performance_mode), listOf("balanced" to l.t(R.string.perf_balanced), "performance" to l.t(R.string.perf_performance), "saver" to l.t(R.string.perf_saver)), s[Settings.PERF]) { set(Settings.PERF, it) }
+            choice(R.drawable.ic_speed, t(R.string.refresh_rate), listOf("auto" to l.t(R.string.auto), "60" to "60 Hz", "90" to "90 Hz", "120" to "120 Hz"), s[Settings.REFRESH]) { set(Settings.REFRESH, it) }
+        }
         Group(t(R.string.identity), t(R.string.empty_as_in_the_firmware)) {
             for (f in Identity.fields) if (f.key != Identity.SERIAL) edit(when (f.key) { "device.name" -> R.drawable.ic_sell; "device.model" -> R.drawable.ic_phone_android; "device.hardware" -> R.drawable.ic_memory; else -> R.drawable.ic_badge }, l.t(f.text), s[f.key], Identity.original(original, f.key), check = { if (Identity.wrong(f.key, it.trim())) l.t(R.string.not_possible_here) else null }) { set(f.key, it) }
             val f = Identity.field(Identity.SERIAL)!!; edit(R.drawable.ic_key, l.t(f.text), s[f.key], "", check = { if (it.isBlank() || Identity.wrong(f.key, it.trim())) l.t(R.string.n_6_to_32_capitals_and) else null }) { set(f.key, it) }
@@ -27,6 +31,10 @@ import java.io.File
         Group(t(R.string.display)) {
             if (d.pc) { choice(R.drawable.ic_laptop_mac, t(R.string.size_of_the_desktop), listOf("480" to l.t(R.string.large_text), "600" to l.t(R.string.usual), "720" to l.t(R.string.wide), "840" to l.t(R.string.widest)), s[Settings.SIZE]) { set(Settings.SIZE, it) }
                 switch(R.drawable.ic_fullscreen, t(R.string.full_screen), t(R.string.also_beside_the_camera), s.on(Settings.FULL), set = yes(Settings.FULL)) }
+            else {
+                choice(if (d.tablet) R.drawable.ic_tablet else R.drawable.ic_phone_android, t(R.string.display_scale), listOf("auto" to l.t(R.string.auto), "compact" to l.t(R.string.scale_compact), "large" to l.t(R.string.scale_large)), s[Settings.SCALE]) { set(Settings.SCALE, it) }
+                if (d.tablet) choice(R.drawable.ic_fullscreen, t(R.string.tablet_orientation), listOf("auto" to l.t(R.string.auto), "landscape" to l.t(R.string.orient_landscape), "portrait" to l.t(R.string.orient_portrait)), s[Settings.ORIENT]) { set(Settings.ORIENT, it) }
+            }
             choice(R.drawable.ic_layers, t(R.string.glass), listOf("0" to l.t(R.string.full), "1" to l.t(R.string.less), "2" to l.t(R.string.least), "firmware" to l.t(R.string.as_the_model)), s[Settings.GLASS]) { set(Settings.GLASS, it) }
             if (android.os.Build.VERSION.SDK_INT >= 34) switch(R.drawable.ic_contrast, "HDR", t(R.string.bright_parts_of_photos_and), s.on(Settings.HDR), set = yes(Settings.HDR))
             switch(R.drawable.ic_visibility, t(R.string.keep_the_screen_on), null, s.on(Settings.AWAKE), set = yes(Settings.AWAKE)) }

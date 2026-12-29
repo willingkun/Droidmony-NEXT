@@ -271,7 +271,7 @@ object Firmware {
      * Folders that are links to another container's are left to that one.
      */
     fun overlay(dir: File, kind: String, edited: File?, first: Boolean, ear: Upgrade.Ear = Upgrade.Ear { _, _, _ -> }, mine: () -> InputStream) {
-        val root = File(dir, "root"); val list = File(dir, "laid"); val aside = File(dir, "original"); val tops = listOf("root", kind); val was = if (list.isFile) list.readLines().filter { it.isNotEmpty() }.toSet() else emptySet(); val sure = first || list.isFile // else it is not known which files are the firmware's
+        val root = File(dir, "root"); val list = File(dir, "laid"); val aside = File(dir, "original"); val tops = listOf("root", if (kind == "pc") "pc" else "phone"); val was = if (list.isFile) list.readLines().filter { it.isNotEmpty() }.toSet() else emptySet(); val sure = first || list.isFile // else it is not known which files are the firmware's
         fun way(p: String): File? { val w = p.split('/'); var f = root; for (x in w.dropLast(1)) { f = File(f, x); if (java.nio.file.Files.isSymbolicLink(f.toPath())) return null }; val e = edited?.let { File(it, p) }; return if (e != null && e.isFile) e else below(root, p) }
         fun away(p: String, copy: Boolean) { val o = File(aside, p); val f = way(p) ?: return; if (there(o) || !there(f)) return; o.parentFile.mkdirs(); if (copy || !f.path.startsWith(root.path + "/")) put(o, f.canExecute()) { x -> f.inputStream().use { it.copyTo(x) } } else java.nio.file.Files.move(f.toPath(), o.toPath()) }
         fun save(l: Set<String>) { put(list, false) { o -> o.write(l.sorted().joinToString("") { "$it\n" }.toByteArray()) } }
@@ -347,8 +347,8 @@ object Firmware {
         val o = m.range.first + q.groups[3]!!.range.first; b[o] = 0x3e; m.groupValues[1].forEachIndexed { i, x -> b[o + 1 + i] = x.code.toByte() }; val a = java.util.zip.Adler32(); a.update(b, 12, len - 12); le(b).putInt(8, a.value.toInt()); val crc = java.util.zip.CRC32(); crc.update(b); val k = le(ByteArray(4)).putInt(crc.value.toInt()).array()
         f.seek(body + 8); f.write(b, 8, 4); f.seek(body + o); f.write(b, o, 3); f.seek(at + 14); f.write(k); f.seek(start + p + 16); f.write(k) }; return true }
 
-    /** "pc" for the HarmonyOS of a computer, by its own words. */
-    fun kind(root: File): String { for (d in listOf("sys_prod/etc/param", "system/etc/param", "vendor/etc/param", "chip_prod/etc/param")) for (f in File(root, d).listFiles()?.filter { it.name.endsWith(".para") }?.sorted() ?: continue) for (l in f.readLines()) if (l.substringBefore('=').trim() == "const.product.devicetype") l.substringAfter('=').trim().trim('"').let { if (it == "2in1") return "pc"; if (it == "phone") return "phone" }; return "phone" }
+    /** "pc" for a computer (2in1), "tablet" for a tablet, "phone" otherwise, by HarmonyOS's own words. */
+    fun kind(root: File): String { for (d in listOf("sys_prod/etc/param", "system/etc/param", "vendor/etc/param", "chip_prod/etc/param")) for (f in File(root, d).listFiles()?.filter { it.name.endsWith(".para") }?.sorted() ?: continue) for (l in f.readLines()) if (l.substringBefore('=').trim() == "const.product.devicetype") l.substringAfter('=').trim().trim('"').let { if (it == "2in1") return "pc"; if (it == "tablet") return "tablet"; if (it == "phone") return "phone" }; return "phone" }
 
     /** Everything after the images are laid out below dir/root, once: `mine` opens msh's archive (build.sh), which also has the numbers of the runtime. */
     fun adjust(dir: File, kind: String, mine: () -> InputStream): List<String> { val said = ArrayList<String>(); val root = File(dir, "root")

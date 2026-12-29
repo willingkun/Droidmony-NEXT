@@ -24,6 +24,20 @@ class Settings(text: String = "") {
 
     /** The computer's HarmonyOS lies on its side and has a desktop with windows. */
     val pc get() = get(KIND) == "pc"
+    /** Tablet firmware (const.product.devicetype=tablet): wider logical DPI, sensor rotation and stylus/handwriting layout. */
+    val tablet get() = get(KIND) == "tablet"
+    /** 0 = balanced, 1 = performance, 2 = power saver. */
+    fun perfCode(): Int = when (get(PERF)) { "performance" -> 1; "saver" -> 2; else -> 0 }
+    /** 0 = auto (panel native), or explicit cap in Hz (60 / 90 / 120). */
+    fun refreshCap(): Int = get(REFRESH).toIntOrNull()?.takeIf { it in 30..240 } ?: 0
+    /** Dual Adreno KGSL GPU clock floor percentages: "<render_service_floor> <app_floor>". */
+    fun gpuFloor(): String = when (get(PERF)) { "performance" -> "45 35\n"; "saver" -> "20 10\n"; else -> "35 18\n" }
+    /** Target short-edge logical dp width for display_manager_config.xml DPI calculation. */
+    fun logicalWidth(): Int = when {
+        pc -> number(SIZE, 600).coerceIn(300, 1200)
+        tablet -> when (get(SCALE)) { "compact" -> 760; "large" -> 520; else -> 640 }
+        else -> when (get(SCALE)) { "compact" -> 411; "large" -> 330; else -> 360 }
+    }
     override fun toString() = map.entries.joinToString("") { "${it.key}=${it.value}\n" }
 
     companion object {
@@ -35,6 +49,14 @@ class Settings(text: String = "") {
         /** How rich HarmonyOS draws glass: 0 all of it, 1 less, 2 the least, "firmware" what this model has of itself. */
         const val GLASS = "glass"
         const val HDR = "hdr"
+        /** 性能与功耗策略："balanced"（均衡，默认）、"performance"（高性能）、"saver"（省电降温）。 */
+        const val PERF = "perf.mode"
+        /** 刷新率上限："auto"（自适应高刷与 LTPO 静态降刷）、"60"、"90"、"120"。 */
+        const val REFRESH = "refresh.cap"
+        /** 手机/平板显示缩放："auto"（默认，手机 360dp / 平板 640dp）、"compact"（更精细/宽视野）、"large"（更大字体）。 */
+        const val SCALE = "display.scale"
+        /** 平板横竖屏方向："auto"（随重力感应旋转）、"landscape"（锁定横屏）、"portrait"（锁定竖屏）。 */
+        const val ORIENT = "display.orient"
         /** HarmonyOS' own log is written to a file all the time (Journal.kt). */
         const val JOURNAL = "log.all"
         const val NET = "net.mode"; const val WIFI = "net.wifi"
@@ -51,7 +73,8 @@ class Settings(text: String = "") {
 
         val DEFAULTS = mapOf(
             KIND to "phone", AWAKE to "1", CAMERA to "1", MIC to "1", LOOK to "natural", STRENGTH to "100", SIZE to "600", FULL to "1", VOLUME to "1",
-            OVERLAY to "0", GLASS to "0", HDR to "0", JOURNAL to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
+            OVERLAY to "0", GLASS to "0", HDR to "0", PERF to "balanced", REFRESH to "auto", SCALE to "auto", ORIENT to "auto",
+            JOURNAL to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
         )
     }
 }

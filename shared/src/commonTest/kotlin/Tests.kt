@@ -149,4 +149,19 @@ class Tests {
 
     @Test fun licencesAreReadAndFlow() { val p = Licences.read("# x\n= @inside\nMesa|26|MIT|A, B|https://x|mesa.txt|@mesa\n\n= @libraries\n"); assertEquals(2, p.size); assertEquals("@inside", p[0].name); assertEquals("@mesa", p[0].list[0].about); assertEquals("mesa.txt", p[0].list.single().file); assertTrue(p[1].list.isEmpty())
         assertEquals(listOf("GNU GPL\nVersion 3", "The licenses for most software are designed to take away your freedom"), Licences.flow("      GNU GPL\n   Version 3\n\n  The licenses for most software are designed to take away your\nfreedom\n")) }
+
+    @Test fun performanceAndTabletSettings() {
+        val s = Settings()
+        assertEquals(0, s.perfCode()); assertEquals(0, s.refreshCap()); assertEquals("35 18\n", s.gpuFloor()); assertEquals(360, s.logicalWidth()); assertFalse(s.tablet)
+        s[Settings.PERF] = "performance"; assertEquals(1, s.perfCode()); assertEquals("45 35\n", s.gpuFloor())
+        s[Settings.PERF] = "saver"; assertEquals(2, s.perfCode()); assertEquals("20 10\n", s.gpuFloor())
+        s[Settings.REFRESH] = "90"; assertEquals(90, s.refreshCap())
+        s[Settings.SCALE] = "compact"; assertEquals(411, s.logicalWidth())
+        s[Settings.SCALE] = "large"; assertEquals(330, s.logicalWidth())
+        s[Settings.KIND] = "tablet"; s[Settings.SCALE] = "auto"; assertTrue(s.tablet); assertEquals(640, s.logicalWidth())
+        s[Settings.SCALE] = "compact"; assertEquals(760, s.logicalWidth())
+        s[Settings.SCALE] = "large"; assertEquals(520, s.logicalWidth())
+        s[Settings.KIND] = "pc"; s[Settings.SIZE] = "720"; assertTrue(s.pc); assertFalse(s.tablet); assertEquals(720, s.logicalWidth())
+        assertEquals(55L, Swipe.PATIENCE)
+    }
 }

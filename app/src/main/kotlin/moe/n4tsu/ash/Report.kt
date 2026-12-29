@@ -30,9 +30,9 @@ class Refusal(val title: String, val body: String, val cause: String?, val detai
  */
 @SuppressLint("ViewConstructor")
 class Report(c: Context, private val say: Say, private val close: Runnable, private val again: Runnable) : ScrollView(c) {
-    private val d = resources.displayMetrics.density; private fun dp(n: Int) = (n * d).toInt(); private fun tone(id: Int) = context.getColor(id)
-    private val primary = tone(android.R.color.system_accent1_200); private val onPrimary = tone(android.R.color.system_accent1_800); private val tonal = tone(android.R.color.system_accent2_700); private val onTonal = tone(android.R.color.system_accent2_100)
-    private val ink = tone(android.R.color.system_neutral1_100); private val soft = tone(android.R.color.system_neutral2_200); private val card = tone(android.R.color.system_neutral1_800)
+    private val d = resources.displayMetrics.density; private fun dp(n: Int) = (n * d).toInt()
+    private val primary = 0xff317af7.toInt(); private val onPrimary = Color.WHITE; private val tonal = 0xff24262c.toInt(); private val onTonal = 0xfff2f2f7.toInt()
+    private val ink = 0xfff2f2f7.toInt(); private val soft = 0xff9a9aa0.toInt(); private val card = 0xff1c1c1e.toInt()
     private fun round(colour: Int, r: Int) = GradientDrawable().apply { setColor(colour); cornerRadius = r * d }
     private fun words(sp: Float, colour: Int, weight: Int = 400) = TextView(context).apply { textSize = sp; setTextColor(colour); typeface = Typeface.create(Typeface.DEFAULT, weight, false); setLineSpacing(0f, 1.15f) }
     private val column = object : LinearLayout(c) { override fun onMeasure(w: Int, h: Int) = super.onMeasure(MeasureSpec.makeMeasureSpec(minOf(MeasureSpec.getSize(w), dp(if (orientation == HORIZONTAL) 960 else 560)), MeasureSpec.EXACTLY), h) }.apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(32), dp(24), dp(32)) }
@@ -76,7 +76,7 @@ class Report(c: Context, private val say: Say, private val close: Runnable, priv
     private fun hush() { clock?.let { removeCallbacks(it) }; clock = null; cancel = null; page.setOnClickListener(null); page.isClickable = false; page.contentDescription = null }
 
     /** The app's progress bar: a filled part, a gap, the rest. */
-    private inner class Bar(c: Context) : View(c) { private val fill = Paint(1).apply { color = primary }; private val rest = Paint(1).apply { color = tone(android.R.color.system_accent2_700) }; private var at = 0f; private var aim = 0f
+    private inner class Bar(c: Context) : View(c) { private val fill = Paint(1).apply { color = primary }; private val rest = Paint(1).apply { color = tonal }; private var at = 0f; private var aim = 0f
         override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(8))
         fun jump(x: Float) { at = x; aim = x; invalidate() }
         fun to(x: Float) { if (x < aim) at = x; aim = x; invalidate() }

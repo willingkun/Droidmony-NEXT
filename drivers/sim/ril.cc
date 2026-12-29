@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <poll.h>
+#include <sys/inotify.h>
 #include <time.h>
 extern "C" int HiLogPrint(int type,int level,unsigned domain,const char*tag,const char*fmt,...);
 #define LOG(...) HiLogPrint(3,4,0xD001F07,"msh.sim",__VA_ARGS__)
@@ -60,8 +62,32 @@ static void dataFine(const Req*q){ ok(R->data,q); } static void speed(const Req*
 static void noCalls(const Req*q){ ok(R->call,q); }
 // ---- changes ----
 static void zone(const Sim&s){ if(s.zone==99999)return; time_t now=time(0); tm t; gmtime_r(&now,&t); char w[80]; snprintf(w,sizeof w,"%02d/%02d/%02d,%02d:%02d:%02d%c%02d,0",t.tm_year%100,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec,s.zone<0?'-':'+',abs(s.zone)/900); event(R->network,0,1403,w,strlen(w)+1); }
-static void*watch(void*){ Sim old[2]={sim(0),sim(1)}; int tick=0; for(;;){ sleep(2); tick++; for(int k=0;k<2;k++){ Sim s=sim(k); if(tick==15&&!k)zone(s); if(s==old[k])continue; Sim o=old[k]; old[k]=s; if(card(k,s)!=card(k,o)||strcmp(s.sim,o.sim)||strcmp(s.simname,o.simname)){ LOG("card %d changed",k+1); event(R->sim,k,1201); }
-    if(strcmp(s.net,o.net)||strcmp(s.netname,o.netname)||s.type!=o.type||s.roaming!=o.roaming||served(k,s)!=served(k,o)){ event(R->network,k,1401); int r[10]; reg(r,2,s,k,false); event(R->network,k,1406,r,sizeof r); } if(s.level!=o.level||s.type!=o.type||served(k,s)!=served(k,o)){ int v[16]; signal(s,k,v); event(R->network,k,1402,v,sizeof v); } if(!k&&s.zone!=o.zone)zone(s); } } return 0; }
+static void*watch(void*){
+  Sim old[2]={sim(0),sim(1)};
+  int infd=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);
+  int wd=infd>=0?inotify_add_watch(infd,"/dev/msh",IN_CLOSE_WRITE|IN_MOVED_TO|IN_CREATE):-1;
+  struct timespec t0; clock_gettime(CLOCK_MONOTONIC,&t0);
+  bool zoned=false;
+  for(;;){
+    if(infd>=0&&wd<0)wd=inotify_add_watch(infd,"/dev/msh",IN_CLOSE_WRITE|IN_MOVED_TO|IN_CREATE);
+    if(wd>=0){
+      struct timespec tn; clock_gettime(CLOCK_MONOTONIC,&tn);
+      int ms=zoned?30000:((tn.tv_sec-t0.tv_sec)<30?(int)((30-(tn.tv_sec-t0.tv_sec))*1000):500);
+      pollfd p={infd,POLLIN,0};
+      if(poll(&p,1,ms)>0){ char drain[512]; while(read(infd,drain,sizeof drain)>0){} }
+    } else sleep(zoned?10:2);
+    struct timespec tn; clock_gettime(CLOCK_MONOTONIC,&tn);
+    if(!zoned&&tn.tv_sec-t0.tv_sec>=30){ zoned=true; zone(sim(0)); }
+    for(int k=0;k<2;k++){
+      Sim s=sim(k); if(s==old[k])continue; Sim o=old[k]; old[k]=s;
+      if(card(k,s)!=card(k,o)||strcmp(s.sim,o.sim)||strcmp(s.simname,o.simname)){ LOG("card %d changed",k+1); event(R->sim,k,1201); }
+      if(strcmp(s.net,o.net)||strcmp(s.netname,o.netname)||s.type!=o.type||s.roaming!=o.roaming||served(k,s)!=served(k,o)){ event(R->network,k,1401); int r[10]; reg(r,2,s,k,false); event(R->network,k,1406,r,sizeof r); }
+      if(s.level!=o.level||s.type!=o.type||served(k,s)!=served(k,o)){ int v[16]; signal(s,k,v); event(R->network,k,1402,v,sizeof v); }
+      if(!k&&s.zone!=o.zone)zone(s);
+    }
+  }
+  return 0;
+}
 // ---- the tables ---- by place, as in hril_vendor_*_defs.h; what is empty is answered by HarmonyOS itself with "not supported"
 static void*callOps[43],*simOps[31],*smsOps[18],*dataOps[19],*networkOps[20],*modemOps[8]; struct Ops{ int version; void**call,**sim,**sms,**data,**network,**modem,**rescue; };
 extern "C" __attribute__((visibility("default"))) const Ops*RilInitOps(const Report*r){ static const Ops ops={0,callOps,simOps,smsOps,dataOps,networkOps,modemOps,0}; if(!r)return 0; R=r; auto set=[](void**t,int i,auto f){ t[i]=(void*)f; };

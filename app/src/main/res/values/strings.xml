@@ -820,4 +820,23 @@
     <!-- %1$s: total file count; %2$s: target folder path on the phone -->
     <string name="share_files_synced">Synced to %2$s (%1$s file(s))</string>
 
+    <!-- ==== Performance, tablet display & HarmonyOS layout ==== -->
+
+    <string name="performance_and_power">Performance &amp; power</string>
+    <string name="performance_mode">Performance mode</string>
+    <string name="perf_balanced">Balanced</string>
+    <string name="perf_performance">Performance</string>
+    <string name="perf_saver">Power saver</string>
+    <string name="performance_mode_note">Balanced adapts CPU/GPU clocks and lowers heat automatically. Power saver caps refresh rate and lowers GPU floor.</string>
+    <string name="refresh_rate">Refresh rate</string>
+    <string name="display_scale">Display scale</string>
+    <string name="scale_compact">Compact</string>
+    <string name="scale_large">Large</string>
+    <string name="tablet_orientation">Tablet orientation</string>
+    <string name="orient_landscape">Landscape</string>
+    <string name="orient_portrait">Portrait</string>
+    <string name="temperature">Temp</string>
+    <string name="control_section">System &amp; network</string>
+    <string name="workspace_section">Apps &amp; tools</string>
+
 </resources>

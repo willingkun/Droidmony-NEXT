@@ -66,7 +66,8 @@ class Home : ComponentActivity() {
     @Composable private fun Tabs(tab: Int, set: (Int) -> Unit, open: (String) -> Unit) = androidx.compose.foundation.layout.Column {
         val hold = rememberSaveableStateHolder(); val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>(); val below = androidx.compose.foundation.layout.WindowInsets.navigationBars.only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom)
         AnimatedContent(tab, androidx.compose.ui.Modifier.weight(1f).consumeWindowInsets(below), transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "tab") { k -> hold.SaveableStateProvider(k) { if (k == 0) ContainersPage(open) else SettingsPage(open) } }
-        ShortNavigationBar { for ((k, i, n) in listOf(Triple(0, R.drawable.ic_layers, t(R.string.containers)), Triple(1, R.drawable.ic_settings, t(R.string.settings)))) ShortNavigationBarItem(tab == k, { set(k) }, { Sign(i) }, { androidx.compose.material3.Text(n) }) }
+        HorizontalDivider(thickness = androidx.compose.ui.unit.Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
+        ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceBright) { for ((k, i, n) in listOf(Triple(0, R.drawable.ic_layers, t(R.string.containers)), Triple(1, R.drawable.ic_settings, t(R.string.settings)))) ShortNavigationBarItem(tab == k, { set(k) }, { Sign(i) }, { androidx.compose.material3.Text(n) }) }
     }
 
     /** What HarmonyOS needs Android's leave for, asked for by the page where it is switched on. */

@@ -65,11 +65,28 @@ val o = Firmware.offers.first { it.kind == kind }; write(confFile(c, id), Fleet.
     /** The programs of HarmonyOS that run, by device: they belong to this app, call themselves "msh", and have their root folder as first word. */
     fun running(): Map<String, Int> {
         val n = HashMap<String, Int>()
-        for (p in File("/proc").list() ?: return n) { if (!p[0].isDigit()) continue; val w = try { File("/proc/$p/cmdline").readText() } catch (e: IOException) { continue }; if (!w.startsWith("msh\u0000")) continue; val id = w.split('\u0000').getOrNull(1)?.removeSuffix("/root")?.substringAfterLast('/') ?: continue; n[id] = (n[id] ?: 0) + 1 }
+        val buf = ByteArray(256)
+        for (p in File("/proc").list() ?: return n) {
+            if (p.isEmpty() || !p[0].isDigit()) continue
+            val len = try { java.io.FileInputStream("/proc/$p/cmdline").use { it.read(buf) } } catch (_: IOException) { continue }
+            if (len < 6 || buf[0] != 'm'.code.toByte() || buf[1] != 's'.code.toByte() || buf[2] != 'h'.code.toByte() || buf[3] != 0.toByte()) continue
+            var end = 4; while (end < len && buf[end] != 0.toByte()) end++
+            val id = String(buf, 4, end - 4, Charsets.ISO_8859_1).removeSuffix("/root").substringAfterLast('/')
+            if (id.isNotEmpty()) n[id] = (n[id] ?: 0) + 1
+        }
         return n
     }
     /** Ends what runs of one device, at once. */
-    fun kill(id: String) { for (p in File("/proc").list() ?: return) { if (!p[0].isDigit()) continue; val w = try { File("/proc/$p/cmdline").readText() } catch (e: IOException) { continue }; if (w.startsWith("msh\u0000") && w.split('\u0000').getOrNull(1)?.endsWith("/$id/root") == true) android.os.Process.killProcess(p.toInt()) } }
+    fun kill(id: String) {
+        val buf = ByteArray(256); val suffix = "/$id/root"
+        for (p in File("/proc").list() ?: return) {
+            if (p.isEmpty() || !p[0].isDigit()) continue
+            val len = try { java.io.FileInputStream("/proc/$p/cmdline").use { it.read(buf) } } catch (_: IOException) { continue }
+            if (len < 6 || buf[0] != 'm'.code.toByte() || buf[1] != 's'.code.toByte() || buf[2] != 'h'.code.toByte() || buf[3] != 0.toByte()) continue
+            var end = 4; while (end < len && buf[end] != 0.toByte()) end++
+            if (String(buf, 4, end - 4, Charsets.ISO_8859_1).endsWith(suffix)) android.os.Process.killProcess(p.toInt())
+        }
+    }
 
     // ---- commands inside a running HarmonyOS ----
     fun runtime(c: Context) = c.applicationInfo.nativeLibraryDir + "/libmsh.so"

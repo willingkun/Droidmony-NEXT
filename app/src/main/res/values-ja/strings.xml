@@ -731,4 +731,23 @@
     <string name="share_files_syncing">同期中…</string>
     <string name="share_files_synced">%2$s に同期しました（計 %1$s 件）</string>
 
+    <!-- ==== Performance, tablet display & HarmonyOS layout ==== -->
+
+    <string name="performance_and_power">パフォーマンスと省電力</string>
+    <string name="performance_mode">パフォーマンスモード</string>
+    <string name="perf_balanced">バランス</string>
+    <string name="perf_performance">パフォーマンス</string>
+    <string name="perf_saver">省電力</string>
+    <string name="performance_mode_note">バランスは負荷と発熱に応じて自動で最適化します。省電力はリフレッシュレートと GPU 下限を下げて発熱を抑えます。</string>
+    <string name="refresh_rate">リフレッシュレート</string>
+    <string name="display_scale">表示スケール</string>
+    <string name="scale_compact">コンパクト</string>
+    <string name="scale_large">拡大</string>
+    <string name="tablet_orientation">タブレットの向き</string>
+    <string name="orient_landscape">横向き</string>
+    <string name="orient_portrait">縦向き</string>
+    <string name="temperature">温度</string>
+    <string name="control_section">システムとネットワーク</string>
+    <string name="workspace_section">アプリとツール</string>
+
 </resources>

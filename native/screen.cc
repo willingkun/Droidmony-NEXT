@@ -42,19 +42,40 @@ static bool put(int s,const DMsg&m,size_t n,int fd,int how=0x4000){ iovec v={(vo
 static int get(int s,DMsg&m,int*fds,int cap){ iovec v={&m,sizeof m}; alignas(8) u8 c[128]; msghdr h; memset(&h,0,sizeof h); h.iov=&v; h.iovlen=1; h.control=c; h.controllen=sizeof c; ssize_t r=recvmsg(s,&h,0x40000000); if(r<(ssize_t)D_HEAD)return -1; int n=0; if(h.controllen>=16){ u64 len; memcpy(&len,c,8); int k=(int)(len-16)/4; for(int i=0;i<k;i++){ int f; memcpy(&f,c+16+4*i,4); if(n<cap)fds[n++]=f; else close(f); } } return n; }
 // ---- the screen ----
 static SC*root,*sc[D_MAXL]; static u64 onsc[D_MAXL]; static bool shown[D_MAXL]; static Lk sl; static int W,H,HZ=120,DPI=400; static int comp=-1; static u64 last_done,frames,pulse; /* pulse: when the last picture came and which it was, in one number (Rate.kt) */ static bool visible; static Lk cl;
+static int off;
+// 性能档位（0=均衡, 1=性能, 2=省电）、刷新率上限（0=自动）与实时热节流等级（0=正常, 1=偏热, 2=过热）
+static int perf_mode=0,cap_hz=0,thermal_lvl=0;
+// 按需 VSync 与 LTPO 静态降刷状态：无动画时停止 120 Hz Choreographer 空转并释放高刷投票
+static u32 vsync_wanted=1,vsync_tail=0,ltpo_active=0;
+static u64 last_show_ns=0;
+static int pace;
+static int eff_hz(){
+  if(pace&&pace<60)return pace;
+  int target=pace?pace:HZ;
+  int cap=__atomic_load_n(&cap_hz,__ATOMIC_RELAXED);
+  int mode=__atomic_load_n(&perf_mode,__ATOMIC_RELAXED);
+  int therm=__atomic_load_n(&thermal_lvl,__ATOMIC_RELAXED);
+  if(cap>=30&&cap<target)target=cap;
+  if(mode==2&&cap==0&&target>60)target=60;
+  if(mode!=1){
+    if(therm>=2&&target>60)target=60;
+    else if(therm==1&&target>90)target=90;
+  }
+  return target<30?30:target;
+}
 static void tell(u32 type,u64 seq){ cl.lock(); if(comp>=0){ DMsg m; memset(&m,0,D_HEAD); m.type=type; m.seq=seq; put(comp,m,D_HEAD,-1,type==D_VSYNC?0x4040:0x4000); } cl.unlock(); } // a beat that finds no room is dropped, nothing may wait behind it
 // What the panel shows (its layers with their buffers) can be held, to make a small picture of it: when HarmonyOS' screen is left, sent to sleep or switched off. Nothing of it runs for each picture but the copy of the list.
 // Android 14 on: a picture whose white is brighter than an ordinary white
 static void(*bright)(Tx*,SC*,float,float); static void(*space)(Tx*,SC*,int); static float over[D_MAXL];
-// Android 12+ (API 31) 高刷策略接口：优先使用 CHANGE_FRAME_RATE_ALWAYS (1) 推动系统切入目标高刷档位
+// Android 12+ (API 31) 高刷策略接口：活跃帧请求目标刷率，静态闲置期投 0 Hz 放行 LTPO 硬件自动降刷省电
 static void(*rate_strategy)(Tx*,SC*,float,signed char,signed char);
-static void set_sc_rate(Tx*t,SC*s,float hz){
+static void set_sc_rate(Tx*t,SC*s,float hz,bool force=true){
   static bool looked;
   if(!looked){ looked=true; if(void*l=dlopen("libandroid.so",2))rate_strategy=(decltype(rate_strategy))dlsym(l,"ASurfaceTransaction_setFrameRateWithChangeStrategy"); }
-  if(rate_strategy)rate_strategy(t,s,hz,0,1); else ASurfaceTransaction_setFrameRate(t,s,hz,0);
+  if(rate_strategy)rate_strategy(t,s,hz,0,force&&hz>0.f?1:0); else ASurfaceTransaction_setFrameRate(t,s,hz,0);
 }
 // Android 12+ ADPF (APerformanceHintManager)：将送显线程与同 UID 鸿蒙渲染核心线程（render_service / RSUniRenderThread / composer）
-// 纳入系统性能提示会话，使天玑/高通 PowerHAL 感知每帧真实耗时并按需拉升 CPU/GPU 频点，彻底消除 UI 短突发渲染被压低频掉帧。
+// 纳入系统性能提示会话，结合性能档位与热状态动态调节目标时长，既防掉帧又杜绝无效满血拉频发热。
 static struct Adpf {
   bool inited,ok;
   void*mgr,*session;
@@ -65,7 +86,7 @@ static struct Adpf {
   int(*report_actual)(void*,long);
   void(*close_s)(void*);
   int tids[16]; int ntids; int serve_tid;
-  long target_ns; u64 last_frame_ns;
+  long target_ns; u64 last_frame_ns,ema_work_ns;
   Lk l;
 } adpf;
 static void adpf_init(){
@@ -82,6 +103,10 @@ static void adpf_init(){
     adpf.mgr=adpf.get_mgr();
     adpf.ok=adpf.mgr!=nullptr;
   }
+}
+static void adpf_close_locked(){
+  if(adpf.session&&adpf.close_s)adpf.close_s(adpf.session);
+  adpf.session=nullptr; adpf.target_ns=0; adpf.ema_work_ns=0;
 }
 static void adpf_sync_threads_locked(long target){
   if(!adpf.ok)return;
@@ -102,12 +127,22 @@ static void adpf_sync_threads_locked(long target){
   }
 }
 static void adpf_report(u64 work_ns,u64 period_ns){
+  int mode=__atomic_load_n(&perf_mode,__ATOMIC_RELAXED);
+  int therm=__atomic_load_n(&thermal_lvl,__ATOMIC_RELAXED);
   adpf.l.lock();
+  if(mode==2||__atomic_load_n(&off,__ATOMIC_ACQUIRE)||!__atomic_load_n(&visible,__ATOMIC_ACQUIRE)){
+    adpf_close_locked();
+    adpf.l.unlock();
+    return;
+  }
   if(!adpf.inited)adpf_init();
   if(adpf.ok){
-    long target=(long)(period_ns*85/100);
-    if(target<4000000)target=4000000;
-    if(target>20000000)target=20000000;
+    u64 pct=mode==1?82ull:94ull;
+    long target=(long)(period_ns*pct/100ull);
+    if(therm>=2&&mode!=1)target=(long)((u64)target*135ull/100ull);
+    else if(therm==1&&mode!=1)target=(long)((u64)target*116ull/100ull);
+    if(target<4500000)target=4500000;
+    if(target>22000000)target=22000000;
     if(!adpf.session){
       adpf.serve_tid=(int)syscall(178);
       adpf_sync_threads_locked(target);
@@ -116,9 +151,10 @@ static void adpf_report(u64 work_ns,u64 period_ns){
       adpf.target_ns=target;
     }
     if(adpf.session){
-      long actual=(long)work_ns;
+      adpf.ema_work_ns=adpf.ema_work_ns?(adpf.ema_work_ns*3+work_ns*2)/5:work_ns;
+      long actual=(long)adpf.ema_work_ns;
       if(actual<1000000)actual=1000000;
-      if(actual>60000000)actual=60000000;
+      if(actual>35000000)actual=35000000;
       adpf.report_actual(adpf.session,actual);
     }
   }
@@ -126,7 +162,7 @@ static void adpf_report(u64 work_ns,u64 period_ns){
 }
 static void light(Tx*t,SC*s,u32 i,float o){ if(o<1)o=1; if(o==over[i])return; static bool looked; if(!looked){ looked=true; if(void*l=dlopen("libandroid.so",2)){ bright=(decltype(bright))dlsym(l,"ASurfaceTransaction_setExtendedRangeBrightness"); space=(decltype(space))dlsym(l,"ASurfaceTransaction_setBufferDataSpace"); } LOG("brighter than white: %s",bright&&space?"possible":"not with this Android"); }
   if(!bright||!space)return; if((o>1)!=(over[i]>1)){ static int said; if(said++<20)LOG("layer %u: HDR %s",i,o>1?"on":"off"); } over[i]=o; space(t,s,o>1?0x18810000:0); bright(t,s,o,o); } // 0x18810000: sRGB that may go beyond its white
-struct Held{ u32 n; int w,h; DLayer l[D_MAXL]; }; static DLayer now_l[D_MAXL]; static u32 now_n; static Held*slept; static int pace;
+struct Held{ u32 n; int w,h; DLayer l[D_MAXL]; }; static DLayer now_l[D_MAXL]; static u32 now_n; static Held*slept;
 static Held*hold(){ sl.lock(); Held*q=nullptr; if(now_n){ q=new Held; q->w=W; q->h=H; for(u32 i=0;i<now_n;i++){ DLayer&d=now_l[i]; if(!(d.flags&1)&&!buf_get(d.ino,1))continue; q->l[q->n++]=d; } } sl.unlock(); return q; }
 static void let_go(Held*q){ if(!q)return; for(u32 i=0;i<q->n;i++)if(!(q->l[i].flags&1))buf_drop(q->l[i].ino,1,false); delete q; }
 static void paint(Held*q,u32*out,int w,int h){ for(u32 i=0;i<q->n;i++){ DLayer&d=q->l[i]; if(d.dst[2]<=0||d.dst[3]<=0)continue; Buf*b=d.flags&1?nullptr:buf_get(d.ino,0); AHBDesc a; void*mem=nullptr; if(!(d.flags&1)){ if(!b)continue; AHardwareBuffer_describe(b->b,&a); if((a.format!=1&&a.format!=2&&a.format!=0x2b)||AHardwareBuffer_lock(b->b,2,-1,nullptr,&mem)){ static int said; if(said++<5)LOG("picture: a layer of format %u is left out",a.format); continue; } }
@@ -208,6 +244,7 @@ static u64 beat_at,beat_len=8333333,slot;
 static u64 next_slot(){ timespec x; clock_gettime(1,&x); u64 now=(u64)x.s*1000000000+(u64)x.n,l=__atomic_load_n(&beat_len,__ATOMIC_RELAXED),b=__atomic_load_n(&beat_at,__ATOMIC_RELAXED),at=now+l/6; if(!b||now>b+1000000000)return 0; u64 t=b+(at>b?(at-b+l-1)/l:0)*l; if(slot&&now>slot+l*3)slot=0; if(t<slot+l/2)t+=l*((slot+l/2-t)/l+1); if(t>at+l*2)t=at; slot=t; return t-l/3; }
 // The picture goes to Android only when the GPU has finished it: with the fence alone the panel showed pictures that were still being drawn (flicker that no recording shows).
 // 多图层批量 poll 等待所有 GPU acquire fence，完成后立即关闭已就绪 fd 并以 -1 提交，省去跨 Binder 传递冗余 sync_file 的内核开销
+static void beat_wake();
 static void show(DMsg&m,int*fds,int nf){
   timespec t0; clock_gettime(1,&t0); u64 start_ns=(u64)t0.s*1000000000+(u64)t0.n;
   if(nf>0){
@@ -228,44 +265,89 @@ static void show(DMsg&m,int*fds,int nf){
     }
   }
   if(pace&&pace*2<=HZ){ static u64 before; timespec x; clock_gettime(1,&x); u64 at=(u64)x.s*1000000000+(u64)x.n,next=before+1000000000/(u32)pace; if(next>at&&next-at<100000000){ usleep((u32)((next-at)/1000)); at=next; } before=at; } // small, in the app's pages: HarmonyOS waits with the next picture until this one was taken
+  __atomic_store_n(&last_show_ns,start_ns,__ATOMIC_RELEASE);
   sl.lock(); if(m.n>D_MAXL)m.n=D_MAXL; if(!frames++)LOG("first picture: %u layers",m.n); { timespec x; clock_gettime(1,&x); __atomic_store_n(&pulse,((u64)x.s*1000000+(u64)x.n/1000)<<20|(frames&0xfffff),__ATOMIC_RELAXED); } now_n=m.n; memcpy(now_l,m.l,m.n*sizeof(DLayer)); if(!visible||!root){ sl.unlock(); for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]); tell(D_DONE,m.seq); return; }
+  bool need_rate=!__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE);
+  float want_hz=(float)eff_hz();
   Tx*t=ASurfaceTransaction_create(); Flight*f=new Flight; f->seq=m.seq; bool used[D_MAXL+1]={};
   for(u32 i=0;i<m.n;i++){ DLayer&d=m.l[i]; SC*s=sc[i]; Buf*b=d.flags&1?nullptr:buf_get(d.ino,1); int fence=d.fence>=0&&d.fence<nf?d.fence:-1; if(!b&&!(d.flags&1)){ static int said; if(said++<10)LOG("unknown buffer %llu",(unsigned long long)d.ino); continue; }
-    ASurfaceTransaction_setZOrder(t,s,(int)i+1); if(!shown[i]){ ASurfaceTransaction_setVisibility(t,s,1); shown[i]=true; set_sc_rate(t,s,(float)(pace?pace:HZ)); } f->l[f->n].s=s; f->l[f->n].fd=-1; f->l[f->n++].old=onsc[i];
+    ASurfaceTransaction_setZOrder(t,s,(int)i+1); if(!shown[i]||need_rate){ ASurfaceTransaction_setVisibility(t,s,1); shown[i]=true; set_sc_rate(t,s,want_hz,true); } f->l[f->n].s=s; f->l[f->n].fd=-1; f->l[f->n++].old=onsc[i];
     if(b){ ARect src={d.crop[0],d.crop[1],d.crop[0]+d.crop[2],d.crop[1]+d.crop[3]},dst={d.dst[0],d.dst[1],d.dst[0]+d.dst[2],d.dst[1]+d.dst[3]}; int fd=-1; if(fence>=0&&fds[fence]>=0){ fd=fds[fence]; fds[fence]=-1; } ASurfaceTransaction_setBuffer(t,s,b->b,fd); ASurfaceTransaction_setGeometry(t,s,src,dst,0); ASurfaceTransaction_setBufferTransparency(t,s,d.flags&2?2:1); ASurfaceTransaction_setBufferAlpha(t,s,d.alpha); light(t,s,i,d.over); onsc[i]=d.ino; }
     else { ASurfaceTransaction_setBuffer(t,s,nullptr,-1); ASurfaceTransaction_setColor(t,s,(d.color&255)/255.f,(d.color>>8&255)/255.f,(d.color>>16&255)/255.f,d.alpha,0); onsc[i]=0; } used[i]=true; }
   for(int i=0;i<D_MAXL;i++)if(!used[i]&&shown[i]){ ASurfaceTransaction_setVisibility(t,sc[i],0); ASurfaceTransaction_setBuffer(t,sc[i],nullptr,-1); f->l[f->n].s=sc[i]; f->l[f->n].fd=-1; f->l[f->n++].old=onsc[i]; onsc[i]=0; shown[i]=false; }
-  if(u64 at=next_slot())ASurfaceTransaction_setDesiredPresentTime(t,(long)at); ASurfaceTransaction_setOnComplete(t,f,complete); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); sl.unlock(); for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]);
-  // 活跃渲染帧向 ADPF 上报真实耗时（估算从 VSync 发出到 GPU 画完提交的端到端工作时间），连续帧间超过 120ms 视为新动画起点避免误报空闲期
+  if(u64 at=next_slot())ASurfaceTransaction_setDesiredPresentTime(t,(long)at); ASurfaceTransaction_setOnComplete(t,f,complete); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
+  if(need_rate)__atomic_store_n(&ltpo_active,1,__ATOMIC_RELEASE);
+  sl.unlock();
+  if(need_rate)beat_wake();
+  for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]);
+  // 精准计算连续动画帧真实工作耗时：仅在 60ms 内连续出帧上报，达标帧按节能占比回传防止 PowerHAL 误拉满大核发热，掉帧/重负载帧即时如实提频
   if(!pace||pace>=60){
     timespec t1; clock_gettime(1,&t1); u64 done_ns=(u64)t1.s*1000000000+(u64)t1.n;
     u64 period=__atomic_load_n(&beat_len,__ATOMIC_RELAXED);
+    int eh=eff_hz(); u64 eff_period=eh>0?1000000000ull/(u64)eh:period;
+    if(eff_period>period)period=eff_period;
     u64 wait_ns=done_ns>start_ns?done_ns-start_ns:0;
     u64 vs=__atomic_load_n(&beat_at,__ATOMIC_RELAXED);
-    u64 since_vs=done_ns>vs&&done_ns-vs<80000000?done_ns-vs:wait_ns;
-    u64 work_ns=since_vs>wait_ns?since_vs:wait_ns;
-    if(adpf.last_frame_ns&&done_ns-adpf.last_frame_ns<120000000)adpf_report(work_ns,period);
+    u64 gap_ns=adpf.last_frame_ns&&done_ns>adpf.last_frame_ns?done_ns-adpf.last_frame_ns:0;
+    if(gap_ns>0&&gap_ns<60000000){
+      u64 phase_ns=(done_ns>vs&&done_ns-vs<period*3/2)?(done_ns-vs):wait_ns;
+      u64 raw_work=wait_ns>phase_ns?wait_ns:phase_ns;
+      if(gap_ns<=period+1500000&&wait_ns<period*6/10){
+        u64 calm=period*78/100;
+        if(raw_work>calm)raw_work=calm;
+      }
+      u64 cap_work=period*17/10;
+      if(raw_work>cap_work)raw_work=cap_work;
+      adpf_report(raw_work,period);
+    }
     adpf.last_frame_ns=done_ns;
   }
 }
 // A new surface shows at once what the last one showed: HarmonyOS itself draws again only when something changes.
-static void again(){ Tx*t=ASurfaceTransaction_create(); for(u32 i=0;i<now_n;i++){ DLayer&d=now_l[i]; SC*c=sc[i]; Buf*b=d.flags&1?nullptr:buf_get(d.ino,1); if(!c||(!b&&!(d.flags&1)))continue; ASurfaceTransaction_setZOrder(t,c,(int)i+1); ASurfaceTransaction_setVisibility(t,c,1); shown[i]=true; set_sc_rate(t,c,(float)(pace?pace:HZ));
+static void again(){ timespec x; clock_gettime(1,&x); __atomic_store_n(&last_show_ns,(u64)x.s*1000000000+(u64)x.n,__ATOMIC_RELEASE); float hz=(float)eff_hz(); Tx*t=ASurfaceTransaction_create(); for(u32 i=0;i<now_n;i++){ DLayer&d=now_l[i]; SC*c=sc[i]; Buf*b=d.flags&1?nullptr:buf_get(d.ino,1); if(!c||(!b&&!(d.flags&1)))continue; ASurfaceTransaction_setZOrder(t,c,(int)i+1); ASurfaceTransaction_setVisibility(t,c,1); shown[i]=true; set_sc_rate(t,c,hz,true);
     if(b){ ARect src={d.crop[0],d.crop[1],d.crop[0]+d.crop[2],d.crop[1]+d.crop[3]},dst={d.dst[0],d.dst[1],d.dst[0]+d.dst[2],d.dst[1]+d.dst[3]}; ASurfaceTransaction_setBuffer(t,c,b->b,-1); ASurfaceTransaction_setGeometry(t,c,src,dst,0); ASurfaceTransaction_setBufferTransparency(t,c,d.flags&2?2:1); ASurfaceTransaction_setBufferAlpha(t,c,d.alpha); light(t,c,i,d.over); onsc[i]=d.ino; }
-    else ASurfaceTransaction_setColor(t,c,(d.color&255)/255.f,(d.color>>8&255)/255.f,(d.color>>16&255)/255.f,d.alpha,0); } ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); }
+    else ASurfaceTransaction_setColor(t,c,(d.color&255)/255.f,(d.color>>8&255)/255.f,(d.color>>16&255)/255.f,d.alpha,0); } ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); __atomic_store_n(&ltpo_active,1,__ATOMIC_RELEASE); }
 static bool unseen; // while HarmonyOS starts it is told to draw, slowly, though no surface is there: without the beat its start stands still at the first picture
 static void*beat_looper; static u32 beat_armed;
-static void beat_wake(){ void*lp=__atomic_load_n(&beat_looper,__ATOMIC_ACQUIRE); if(lp&&!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE))ALooper_wake(lp); }
+static void beat_wake(){ void*lp=__atomic_load_n(&beat_looper,__ATOMIC_ACQUIRE); if(lp)ALooper_wake(lp); }
+static void ltpo_relax(){
+  sl.lock();
+  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)){
+    Tx*t=ASurfaceTransaction_create();
+    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],0.f,false);
+    ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
+    __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE);
+  }
+  sl.unlock();
+}
 static void beat(u64 t,void*c){
-  if(!__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&unseen,__ATOMIC_ACQUIRE)){
+  bool vis=__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE);
+  bool un=__atomic_load_n(&unseen,__ATOMIC_ACQUIRE);
+  bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0;
+  if(!vis&&!un){
     __atomic_store_n(&beat_armed,0,__ATOMIC_RELEASE);
     return;
+  }
+  if(!un){
+    if(vw)vsync_tail=3;
+    else if(vsync_tail>0)vsync_tail--;
+    else {
+      __atomic_store_n(&beat_armed,0,__ATOMIC_RELEASE);
+      return;
+    }
   }
   AChoreographer_postFrameCallback64(c,beat,c);
   u64 prev=__atomic_load_n(&beat_at,__ATOMIC_RELAXED); u64 d=prev&&t>prev?t-prev:0;
   if(d>4000000&&d<36000000){ u64 cur=__atomic_load_n(&beat_len,__ATOMIC_RELAXED); u64 diff=d>cur?d-cur:cur-d; u64 next=diff*6<cur?(cur*3+d)/4:d; __atomic_store_n(&beat_len,next,__ATOMIC_RELAXED); }
   __atomic_store_n(&beat_at,t,__ATOMIC_RELAXED);
-  static u32 turn; u64 blen=__atomic_load_n(&beat_len,__ATOMIC_RELAXED); u32 per=(u32)((1000000000+blen/2)/blen),slow=visible?(u32)pace:30,every=slow&&per>slow?per/slow:1;
-  if((visible||unseen)&&++turn%every==0)tell(D_VSYNC,t);
+  static u32 acc;
+  u64 blen=__atomic_load_n(&beat_len,__ATOMIC_RELAXED);
+  u32 per=(u32)((1000000000+blen/2)/blen); if(!per)per=60;
+  u32 want=vis?(u32)eff_hz():30u;
+  bool fire=false;
+  if(!want||want>=per){ acc=0; fire=true; }
+  else { acc+=want; if(acc>=per){ acc-=per; fire=true; } }
+  if((un||(vis&&vw))&&fire)tell(D_VSYNC,t);
 }
 // Hardly any work, but the picture waits for it: like Android's own display threads (nice -8)
 static void quick(){ syscall(140,0,0,-8); }
@@ -273,11 +355,22 @@ static void*beats(void*){
   quick(); void*lp=ALooper_prepare(0); void*c=AChoreographer_getInstance();
   __atomic_store_n(&beat_looper,lp,__ATOMIC_RELEASE);
   for(;;){
-    if((__atomic_load_n(&visible,__ATOMIC_ACQUIRE)||__atomic_load_n(&unseen,__ATOMIC_ACQUIRE))&&!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)){
+    bool vis=__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE);
+    bool un=__atomic_load_n(&unseen,__ATOMIC_ACQUIRE);
+    bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0;
+    bool need_beat=un||(vis&&vw);
+    if(need_beat&&!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)){
       __atomic_store_n(&beat_armed,1,__ATOMIC_RELEASE);
       AChoreographer_postFrameCallback64(c,beat,c);
     }
-    ALooper_pollOnce(-1,nullptr,nullptr,nullptr);
+    int wait_ms=-1;
+    if(!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)&&vis&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)){
+      timespec x; clock_gettime(1,&x); u64 now_ns=(u64)x.s*1000000000+(u64)x.n;
+      u64 last=__atomic_load_n(&last_show_ns,__ATOMIC_ACQUIRE);
+      if(now_ns>=last+500000000ull)ltpo_relax();
+      else wait_ms=(int)((last+500000000ull-now_ns)/1000000ull)+10;
+    }
+    ALooper_pollOnce(wait_ms,nullptr,nullptr,nullptr);
   }
   return nullptr;
 }
@@ -304,20 +397,36 @@ static Snd*sound(int s,DMsg&m){ const bool mic=m.type==D_MIC; Snd*q=new Snd; int
     fd=memfd_create("msh sound",1); void*p=fd>=0&&!ftruncate(fd,(long)q->len)?mmap(nullptr,q->len,3,1,fd,0):(void*)-1; if(p!=(void*)-1){ q->r=(DRing*)p; q->r->cap=cap; q->r->fill=q->least; AAB*b; if(!(e=AAudio_createStreamBuilder(&b))){ AAudioStreamBuilder_setFormat(b,(int)m.fmt); AAudioStreamBuilder_setSampleRate(b,m.w); AAudioStreamBuilder_setChannelCount(b,m.h); if(mic){ AAudioStreamBuilder_setDirection(b,1); AAudioStreamBuilder_setInputPreset(b,5); } else AAudioStreamBuilder_setPerformanceMode(b,12); /* low latency: without it a phone may choose the way made for saving power, 150 ms long, that takes 80 ms at a sip */ AAudioStreamBuilder_setDataCallback(b,mic?hear:feed,q); AAudioStreamBuilder_setErrorCallback(b,lost,q); e=AAudioStreamBuilder_openStream(b,&q->a); if(e)q->a=nullptr; AAudioStreamBuilder_delete(b); if(!e&&!mic){ const int sip=AAudioStream_getFramesPerBurst(q->a); if(sip>0&&(u32)sip>q->part){ q->least=(u32)sip*2+q->part; if(q->least>cap)q->least=cap; q->r->fill=q->least; } /* more than what is there at once would never come whole */ if(sip>0&&AAudioStream_getPerformanceMode(q->a)==12)AAudioStream_setBufferSizeInFrames(q->a,sip*3>m.w/100?sip*3:m.w/100); LOG("sound: Android takes %d frames at a time, %d ready inside it, way %d",sip,AAudioStream_getBufferSizeInFrames(q->a),AAudioStream_getPerformanceMode(q->a)); } if(!e)e=AAudioStream_requestStart(q->a); } } }
   LOG("%s: %d Hz, %d channels, format %u: %s",mic?"microphone":"sound",m.w,m.h,m.fmt,e?AAudio_convertResultToText(e):"open"); if(e){ sound_end(q); q=nullptr; } m.size=q?q->len:0; put(s,m,D_HEAD,q?fd:-1); if(fd>=0)close(fd); return q; }
 #include "video.h"
-static int off;
 // memory for a picture that is never shown (D_PLAIN). The file keeps it, the buffer's own object is not needed.
 static void plain(int s,DMsg&m){ AHBDesc d; memset(&d,0,sizeof d); d.w=(u32)m.size; d.h=d.layers=1; d.format=0x21; d.usage=3|0x30|1u<<24; AHB*b=nullptr; int fd=-1,e=m.size&&m.size<1u<<31?AHardwareBuffer_allocate(&d,&b):-22; if(!e){ const NH*h=AHardwareBuffer_getNativeHandle(b); int mem=pixels(h,m.size); u64 st[32]; if(mem>=0&&!fstat(mem,st)&&st[6]>=m.size)fd=mem; } if(fd<0)LOG("%llu bytes: %d",(unsigned long long)m.size,e); put(s,m,D_HEAD,fd); if(b)AHardwareBuffer_release(b); }
-static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_ALLOC)alloc(s,*m); else if(m->type==D_PLAIN)plain(s,*m); else if(m->type==D_POWER){ if(m->n&&!off)let_go(__atomic_exchange_n(&slept,hold(),__ATOMIC_ACQ_REL)); off=m->n!=0; LOG("HarmonyOS' screen: %s",off?"off":"on"); } else if(m->type==D_AUDIO||m->type==D_MIC){ sound_end(snd); snd=sound(s,*m); } else if(m->type==D_CAMERA){ static void(*go)(int); if(!go)if(void*l=dlopen("libcam.so",2))go=(void(*)(int))dlsym(l,"cam_serve"); for(int i=0;i<n;i++)close(fds[i]); if(go)go(s); break; } else if(m->type==D_VIDEO){ video(s,*m,n?fds[0]:-1); for(int i=0;i<n;i++)close(fds[i]); break; } else if(m->type==D_FREE)buf_drop(m->seq,0,true); else if(m->type==D_SHOW){ show(*m,fds,n); continue; } else if(m->type==D_DISPLAY){ while(!W)usleep(20000); m->type=D_HELLO; m->w=W; m->h=H; m->hz=HZ; m->dpi=DPI; put(s,*m,D_HEAD,-1); quick(); cl.lock(); comp=s; cl.unlock(); LOG("display driver connected: %dx%d %d Hz",W,H,HZ); } for(int i=0;i<n;i++)close(fds[i]); }
+static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_ALLOC)alloc(s,*m); else if(m->type==D_PLAIN)plain(s,*m); else if(m->type==D_VSYNC_CTL){ __atomic_store_n(&vsync_wanted,m->n?1u:0u,__ATOMIC_RELEASE); if(m->n)beat_wake(); } else if(m->type==D_POWER){ if(m->n&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE))let_go(__atomic_exchange_n(&slept,hold(),__ATOMIC_ACQ_REL)); __atomic_store_n(&off,m->n!=0,__ATOMIC_RELEASE); if(m->n){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); } else beat_wake(); LOG("HarmonyOS' screen: %s",off?"off":"on"); } else if(m->type==D_AUDIO||m->type==D_MIC){ sound_end(snd); snd=sound(s,*m); } else if(m->type==D_CAMERA){ static void(*go)(int); if(!go)if(void*l=dlopen("libcam.so",2))go=(void(*)(int))dlsym(l,"cam_serve"); for(int i=0;i<n;i++)close(fds[i]); if(go)go(s); break; } else if(m->type==D_VIDEO){ video(s,*m,n?fds[0]:-1); for(int i=0;i<n;i++)close(fds[i]); break; } else if(m->type==D_FREE)buf_drop(m->seq,0,true); else if(m->type==D_SHOW){ show(*m,fds,n); continue; } else if(m->type==D_DISPLAY){ while(!W)usleep(20000); m->type=D_HELLO; m->w=W; m->h=H; m->hz=HZ; m->dpi=DPI; put(s,*m,D_HEAD,-1); quick(); cl.lock(); comp=s; cl.unlock(); LOG("display driver connected: %dx%d %d Hz",W,H,HZ); } for(int i=0;i<n;i++)close(fds[i]); }
   cl.lock(); if(comp==s)comp=-1; cl.unlock(); sound_end(snd); close(s); delete m; return nullptr; }
 static void*door(void*p){ int l=(int)(long)p; for(;;){ int s=accept4(l,nullptr,nullptr,02000000); if(s<0){ usleep(10000); continue; } u32 who[3]={0,~0u,0},n=12; getsockopt(s,1,17,who,&n); long t; if(who[1]!=getuid()||pthread_create(&t,nullptr,serve,(void*)(long)s))close(s); } return nullptr; }
 // the address: the one the runtime makes of MSHDISP (runtime/sys.cc, sun()), with the number of this run of HarmonyOS in it
 J int Java_moe_n4tsu_ash_Main_listen(void*,void*,long magic){ static int l=-1; static bool on; int old=l; l=socket(1,5|02000000,0); struct{ unsigned short fam; char p[108]; }a; memset(&a,0,sizeof a); a.fam=1; a.p[1]='m'; for(int i=0;i<8;i++)a.p[2+i]="0123456789abcdef"[(u64)magic>>(60-4*i)&15]; size_t k=strlen(MSHDISP); memcpy(a.p+10,MSHDISP,k); if(bind(l,&a,(u32)(2+10+k))||listen(l,64)){ int e=*__errno(); LOG("listen: %d",e); return e; } (void)old; long t; pthread_create(&t,nullptr,door,(void*)(long)l); if(!on){ on=true; rql.lock(); rq_on=true; rql.unlock(); pthread_create(&t,nullptr,reaper,nullptr); pthread_create(&t,nullptr,beats,nullptr); } return 0; }
-J int Java_moe_n4tsu_ash_Main_asleep(void*,void*){ return off; }
+J int Java_moe_n4tsu_ash_Main_asleep(void*,void*){ return __atomic_load_n(&off,__ATOMIC_ACQUIRE); }
 // HarmonyOS has ended: nobody will ask for its buffers again
-J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); sl.lock(); now_n=0; sl.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); off=0; frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
+J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); sl.lock(); now_n=0; __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); sl.unlock(); adpf.l.lock(); adpf_close_locked(); adpf.last_frame_ns=0; adpf.l.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); __atomic_store_n(&off,0,__ATOMIC_RELEASE); __atomic_store_n(&vsync_wanted,1,__ATOMIC_RELEASE); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
 J long Java_moe_n4tsu_ash_Main_hold(void*,void*,unsigned char asleep){ return (long)(asleep?__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL):hold()); }
 J void Java_moe_n4tsu_ash_Main_shot(void**env,void*,long held,void*to,int w,int h){ Held*q=(Held*)held; size_t n=(size_t)w*(size_t)h*4; u32*o=(u32*)operator new(n); for(size_t i=0;i<n/4;i++)o[i]=0xff000000; paint(q,o,w,h); let_go(q); ((void(*)(void*,void*,int,int,const int*))((void**)*env)[211])(env,to,0,w*h,(const int*)o); operator delete(o); } // 211: SetIntArrayRegion
 J void Java_moe_n4tsu_ash_Main_unseen(void*,void*,bool on){ __atomic_store_n(&unseen,on,__ATOMIC_RELEASE); if(on)beat_wake(); }
+J void Java_moe_n4tsu_ash_Main_tune(void*,void*,int mode,int cap,int therm){
+  if(mode<0||mode>2)mode=0;
+  if(cap<0||cap>240)cap=0;
+  if(therm<0||therm>2)therm=0;
+  __atomic_store_n(&perf_mode,mode,__ATOMIC_RELAXED);
+  __atomic_store_n(&cap_hz,cap,__ATOMIC_RELAXED);
+  __atomic_store_n(&thermal_lvl,therm,__ATOMIC_RELAXED);
+  if(mode==2){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); }
+  sl.lock();
+  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)){
+    float hz=(float)eff_hz();
+    Tx*t=ASurfaceTransaction_create();
+    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],hz,true);
+    ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
+  }
+  sl.unlock();
+}
 J void Java_moe_n4tsu_ash_Main_hintThreads(void**env,void*,void*arr){
   if(!arr)return;
   int len=((int(*)(void*,void*))((void**)*env)[171])(env,arr); // GetArrayLength
@@ -331,9 +440,9 @@ J void Java_moe_n4tsu_ash_Main_hintThreads(void**env,void*,void*arr){
   if(!same){
     memcpy(adpf.tids,tmp,(size_t)len*sizeof(int));
     adpf.ntids=len;
-    if(adpf.ok){
-      long tgt=adpf.target_ns?adpf.target_ns:(long)(__atomic_load_n(&beat_len,__ATOMIC_RELAXED)*85/100);
-      if(tgt<4000000)tgt=4000000;
+    if(adpf.ok&&__atomic_load_n(&perf_mode,__ATOMIC_RELAXED)!=2&&__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE)){
+      long tgt=adpf.target_ns?adpf.target_ns:(long)(__atomic_load_n(&beat_len,__ATOMIC_RELAXED)*94/100);
+      if(tgt<4500000)tgt=4500000;
       adpf_sync_threads_locked(tgt);
     }
   }
@@ -361,11 +470,12 @@ J void Java_moe_n4tsu_ash_Main_rate(void*,void*,int hz){
   sl.lock();
   if(hz>HZ)HZ=hz;
   if(pace>=60||pace==0)pace=hz;
-  if(visible&&root){
+  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)){
+    float eh=(float)eff_hz();
     Tx*t=ASurfaceTransaction_create();
-    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],(float)pace);
+    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],eh,true);
     ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
   }
   sl.unlock();
 }
-J void Java_moe_n4tsu_ash_Main_surface(void*env,void*,void*surface,int w,int h,int hz,int dpi){ sl.lock(); __atomic_store_n(&visible,false,__ATOMIC_RELEASE); if(root){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_reparent(t,root,nullptr); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); for(int i=0;i<D_MAXL;i++){ ASurfaceControl_release(sc[i]); sc[i]=nullptr; if(onsc[i])buf_drop(onsc[i],1,false); onsc[i]=0; shown[i]=false; over[i]=0; } ASurfaceControl_release(root); root=nullptr; } if(surface){ Win*n=ANativeWindow_fromSurface(env,surface); root=ASurfaceControl_createFromWindow(n,"msh"); if(root)for(auto&s:sc)s=ASurfaceControl_create(root,"msh layer"); ANativeWindow_release(n); if(!W){ W=w; H=h; HZ=hz; DPI=dpi; } else if(hz>HZ){ HZ=hz; } pace=hz; __atomic_store_n(&visible,root!=nullptr,__ATOMIC_RELEASE); if(root&&now_n)again(); LOG("surface %dx%d %d Hz",w,h,hz); } sl.unlock(); if(__atomic_load_n(&visible,__ATOMIC_ACQUIRE))beat_wake(); }
+J void Java_moe_n4tsu_ash_Main_surface(void*env,void*,void*surface,int w,int h,int hz,int dpi){ sl.lock(); __atomic_store_n(&visible,false,__ATOMIC_RELEASE); __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); if(root){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_reparent(t,root,nullptr); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); for(int i=0;i<D_MAXL;i++){ ASurfaceControl_release(sc[i]); sc[i]=nullptr; if(onsc[i])buf_drop(onsc[i],1,false); onsc[i]=0; shown[i]=false; over[i]=0; } ASurfaceControl_release(root); root=nullptr; } if(surface){ Win*n=ANativeWindow_fromSurface(env,surface); root=ASurfaceControl_createFromWindow(n,"msh"); if(root)for(auto&s:sc)s=ASurfaceControl_create(root,"msh layer"); ANativeWindow_release(n); if(!W){ W=w; H=h; HZ=hz; DPI=dpi; } else if(hz>HZ){ HZ=hz; } pace=hz; __atomic_store_n(&visible,root!=nullptr,__ATOMIC_RELEASE); if(root&&now_n)again(); LOG("surface %dx%d %d Hz",w,h,hz); } sl.unlock(); if(!__atomic_load_n(&visible,__ATOMIC_ACQUIRE)){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); } else beat_wake(); }

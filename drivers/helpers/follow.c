@@ -4,9 +4,11 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <net/if.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -19,6 +21,16 @@ static int join(const char*ssid){ static int(*add)(const void*,int*),(*to)(int);
   static Wifi w; memset(&w,0,sizeof w); strncpy(w.ssid,ssid,32); char t[24]="2"; value("/dev/msh/wifi","security",t,24); int s=atoi(t); w.security=s==0?0:s==4?3:s==6?6:2; if(s!=0&&s!=6)strcpy(w.key,"msh-no-password"); w.ipType=1; w.id=-1; int id=-1,e=add(&w,&id); if(!e)e=to(id); printf("msh_follow: a new Wi-Fi network: %d (as number %d)\n",e,id); fflush(stdout); return e; }
 static int data(int slot){ static long me[256]; static int(*set)(void*,int); if(!set){ void*l=lib("libtel_cellular_data_api.z.so"); if(!l)return -1; void(*make)(void*)=(void(*)(void*))dlsym(l,"_ZN4OHOS9Telephony18CellularDataClientC1Ev"); /* no such thing in a version: its fields start as zeros */ set=(int(*)(void*,int))dlsym(l,"_ZN4OHOS9Telephony18CellularDataClient28SetDefaultCellularDataSlotIdEi"); if(!set)return -1; if(make)make(me); } int e=set(me,slot); printf("msh_follow: mobile data on card %d: %d\n",slot+1,e); fflush(stdout); return e; }
 int main(void){ char seen[40]="",now[40],b[8]; int quiet=0,slot=-1,tries=0,asked=0; freopen("/dev/kmsg","w",stdout); setvbuf(stdout,0,_IOLBF,0);
-  for(int t=0;;t++,sleep(2)){ if(t>12){ /* at the start HarmonyOS joins by itself what the app has written into its list */ if(!value("/dev/msh/wifi","ssid",now,40))now[0]=0; if(strcmp(now,seen)){ strcpy(seen,now); quiet=tries=0; } else if(now[0]&&tries<3){ if(linked())tries=3; else if(++quiet>=4){ quiet=0; tries=join(now)?tries+1:3; } } }
-    int k=value("/dev/msh/sim1","data",b,8)&&*b=='1'; if(k!=slot&&value("/dev/msh/sim","data",b,8)&&(!data(k)||++asked==15)){ slot=k; asked=0; } // the telephony service comes up later than this; a version without a place for cards never answers
+  int infd=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);
+  int wd=infd>=0?inotify_add_watch(infd,"/dev/msh",IN_CLOSE_WRITE|IN_MOVED_TO|IN_CREATE):-1;
+  for(int t=0;;t++){
+    if(t>12){ /* at the start HarmonyOS joins by itself what the app has written into its list */ if(!value("/dev/msh/wifi","ssid",now,40))now[0]=0; if(strcmp(now,seen)){ strcpy(seen,now); quiet=tries=0; } else if(now[0]&&tries<3){ if(linked())tries=3; else if(++quiet>=4){ quiet=0; tries=join(now)?tries+1:3; } } }
+    int has_sim=value("/dev/msh/sim","data",b,8);
+    int k=value("/dev/msh/sim1","data",b,8)&&*b=='1'; if(k!=slot&&has_sim&&(!data(k)||++asked==15)){ slot=k; asked=0; } // the telephony service comes up later than this; a version without a place for cards never answers
+    int busy=(t<=12)||(now[0]&&tries<3)||(has_sim&&k!=slot);
+    if(infd>=0&&wd<0)wd=inotify_add_watch(infd,"/dev/msh",IN_CLOSE_WRITE|IN_MOVED_TO|IN_CREATE);
+    if(wd>=0){
+      struct pollfd p={infd,POLLIN,0};
+      if(poll(&p,1,busy?2000:30000)>0){ char drain[512]; while(read(infd,drain,sizeof drain)>0){} }
+    } else sleep(busy?2:15);
   } }

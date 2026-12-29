@@ -18,10 +18,9 @@ import kotlin.math.*
 class Keys(c: Context, say: Say, private val tell: Tell) : View(c) {
     fun interface Tell { fun key(code: Int, down: Boolean) }
     private val d = resources.displayMetrics.density; private val board = Board { k, on -> tell.key(k, on) }
-    private fun tone(id: Int) = context.getColor(id)
-    private val primary = tone(android.R.color.system_accent1_200); private val onPrimary = tone(android.R.color.system_accent1_800)
-    private val ground = tone(android.R.color.system_neutral1_900); private val plain = tone(android.R.color.system_neutral1_700); private val other = tone(android.R.color.system_accent2_700); private val ink = tone(android.R.color.system_neutral1_50); private val quiet = tone(android.R.color.system_neutral2_300)
-    private val fill = Paint(1); private val text = Paint(1).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.create("google-sans-flex", Typeface.NORMAL), 500, false) }
+    private val primary = 0xff317af7.toInt(); private val onPrimary = Color.WHITE
+    private val ground = 0xff14161a.toInt(); private val plain = 0xff262930.toInt(); private val other = 0xff1d2430.toInt(); private val ink = 0xfff2f2f7.toInt(); private val quiet = 0xff9a9aa0.toInt()
+    private val fill = Paint(1); private val text = Paint(1).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, 500, false) }
     private val mark = Paint(1).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path(); private val area = RectF(); private val box = RectF()
     private val rim = 10 * d; private val edge = 8 * d; private var bar = 30 * d; private var gap = 2.5f * d   // rim: around the keyboard, unseen, so that fingers find its frame
