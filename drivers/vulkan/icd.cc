@@ -72,7 +72,22 @@ static BufferHandle*handle_of(const void*b){
   return p?p(b):nullptr;
 }
 // ---- memory: a HarmonyOS buffer is a dma-buf ----
-static u32 fd_types(VkDevice d,int fd){ VkMemoryFdPropertiesKHR p={VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR,nullptr,0}; auto f=D(vkGetMemoryFdPropertiesKHR); return f&&!f(d,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,fd,&p)?p.memoryTypeBits:0; }
+// 同一 VkDevice 下所有 dma-buf 的 memoryTypeBits 恒定，首次查询后按设备缓存，避免每次导入外部图像重复走 vkGetMemoryFdPropertiesKHR
+static struct { VkDevice d; u32 bits; } dma_bits_cache[4];
+static u32 fd_types(VkDevice d,int fd){
+  for(auto&e:dma_bits_cache)if(__atomic_load_n(&e.d,__ATOMIC_ACQUIRE)==d)return __atomic_load_n(&e.bits,__ATOMIC_RELAXED);
+  VkMemoryFdPropertiesKHR p={VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR,nullptr,0};
+  auto f=D(vkGetMemoryFdPropertiesKHR);
+  u32 bits=f&&!f(d,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,fd,&p)?p.memoryTypeBits:0;
+  if(bits&&d){
+    for(auto&e:dma_bits_cache){
+      VkDevice z=VK_NULL_HANDLE;
+      if(__atomic_compare_exchange_n(&e.d,&z,d,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)){ __atomic_store_n(&e.bits,bits,__ATOMIC_RELEASE); break; }
+      if(z==d)break;
+    }
+  }
+  return bits;
+}
 // Mali 外部共享 dma-buf 导入统一附加 D_VK_DISPLAY_MARK 标记（protocol/disp.h -> drivers/mali/mali.patch），清除 BASE_MEM_COHERENT_SYSTEM 以消除 ACE-Lite 64B(16px) 条纹残影
 static const VkBaseInStructure for_screen={(VkStructureType)D_VK_DISPLAY_MARK,nullptr};
 static VkResult import(VkDevice d,const BufferHandle*h,const void*next,VkDeviceMemory*o){
@@ -144,26 +159,43 @@ API VkResult x_vkAcquireImageOHOS(VkDevice d,VkImage,int fd,VkSemaphore s,VkFenc
   return r;
 }
 API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w,VkImage,int*fd){
-  static VkSemaphore ring[32]; static VkDevice ring_dev[32]; static u32 at; static Lock l;
+  // 32 槽信号量池按 busy 位图借出/归还：仅在取槽与还槽时极短持锁，无锁执行 vkQueueSubmit 与 vkGetSemaphoreFdKHR，避免多队列提交串行阻塞
+  static VkSemaphore ring[32]; static VkDevice ring_dev[32]; static u32 busy,at; static Lock l;
   VkPipelineStageFlags st_small[16]; VkPipelineStageFlags*st=st_small;
   if(n>16){ st=(VkPipelineStageFlags*)calloc(n,sizeof(VkPipelineStageFlags)); if(!st)return VK_ERROR_OUT_OF_HOST_MEMORY; }
   for(u32 i=0;i<n;i++)st[i]=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   if(fd)*fd=-1;
   VkDevice d=dev_of(q);
-  l.lock();
-  u32 idx=at++&31;
-  VkSemaphore&s=ring[idx];
-  if(!s||ring_dev[idx]!=d){
-    if(s&&ring_dev[idx])D(vkDestroySemaphore)(ring_dev[idx],s,nullptr);
-    s=VK_NULL_HANDLE; ring_dev[idx]=d;
-    VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0};
-    if(d&&D(vkCreateSemaphore)(d,&c,nullptr,&s))s=VK_NULL_HANDLE;
+  VkSemaphore s=VK_NULL_HANDLE; int slot_idx=-1; bool ephemeral=false;
+  if(fd&&d){
+    l.lock();
+    for(u32 tries=0;tries<32;tries++){
+      u32 idx=(at+tries)&31;
+      if(!(busy&(1u<<idx))){
+        at=(idx+1)&31; busy|=1u<<idx; slot_idx=(int)idx;
+        if(!ring[idx]||ring_dev[idx]!=d){
+          if(ring[idx]&&ring_dev[idx])D(vkDestroySemaphore)(ring_dev[idx],ring[idx],nullptr);
+          ring[idx]=VK_NULL_HANDLE; ring_dev[idx]=d;
+          VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+          VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0};
+          if(D(vkCreateSemaphore)(d,&c,nullptr,&ring[idx]))ring[idx]=VK_NULL_HANDLE;
+        }
+        s=ring[idx];
+        break;
+      }
+    }
+    l.unlock();
+    if(slot_idx<0){
+      VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+      VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0};
+      if(!D(vkCreateSemaphore)(d,&c,nullptr,&s))ephemeral=true; else s=VK_NULL_HANDLE;
+    }
   }
   VkSubmitInfo b={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,n,w,st,0,nullptr,fd&&s?1u:0u,&s};
   VkResult r=D(vkQueueSubmit)(q,1,&b,VK_NULL_HANDLE);
   if(!r&&fd&&s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=D(vkGetSemaphoreFdKHR)(d,&g,fd); }
-  l.unlock();
+  if(slot_idx>=0){ l.lock(); busy&=~(1u<<(u32)slot_idx); l.unlock(); }
+  else if(ephemeral&&s)D(vkDestroySemaphore)(d,s,nullptr);
   if(st!=st_small)free(st);
   return r;
 }
@@ -209,10 +241,10 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
 // ---- entry points ----
 // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
 // Huawei's GPU keeps their order by itself, others only where the pipeline asks for it; without it icons and other paths vanish.
-static VkShaderModule fetchers[256]; static struct Cnt{ int v; void operator++(int){ __atomic_add_fetch(&v,1,__ATOMIC_ACQ_REL); } void operator--(int){ __atomic_sub_fetch(&v,1,__ATOMIC_ACQ_REL); } operator int(){ return __atomic_load_n(&v,__ATOMIC_ACQUIRE); } } nfetch;
-API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ for(auto&f:fetchers){ VkShaderModule z=VK_NULL_HANDLE; if(__atomic_compare_exchange_n(&f,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)){ nfetch++; break; } } break; } return r; }
-API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ if(m&&nfetch)for(auto&f:fetchers)if(__atomic_load_n(&f,__ATOMIC_ACQUIRE)==m){ __atomic_store_n(&f,(VkShaderModule)VK_NULL_HANDLE,__ATOMIC_RELEASE); nfetch--; } D(vkDestroyShaderModule)(d,m,a); }
-API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){ if(!nfetch||n>16)return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o); VkGraphicsPipelineCreateInfo k[16]; VkPipelineColorBlendStateCreateInfo b[16]; for(u32 i=0;i<n;i++){ k[i]=ci[i]; bool reads=false; for(u32 j=0;j<k[i].stageCount;j++)if(k[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&k[i].pStages[j].module)for(auto&f:fetchers)reads|=__atomic_load_n(&f,__ATOMIC_ACQUIRE)==k[i].pStages[j].module; if(reads&&k[i].pColorBlendState){ b[i]=*k[i].pColorBlendState; b[i].flags|=VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT; k[i].pColorBlendState=&b[i]; } } return D(vkCreateGraphicsPipelines)(d,pc,n,k,a,o); }
+static VkShaderModule fetchers[256]; static u32 fetch_hi; static struct Cnt{ int v; void operator++(int){ __atomic_add_fetch(&v,1,__ATOMIC_ACQ_REL); } void operator--(int){ __atomic_sub_fetch(&v,1,__ATOMIC_ACQ_REL); } operator int(){ return __atomic_load_n(&v,__ATOMIC_ACQUIRE); } } nfetch;
+API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ for(u32 idx=0;idx<256;idx++){ VkShaderModule z=VK_NULL_HANDLE; if(__atomic_compare_exchange_n(&fetchers[idx],&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)){ u32 hi=__atomic_load_n(&fetch_hi,__ATOMIC_RELAXED); while(idx+1>hi&&!__atomic_compare_exchange_n(&fetch_hi,&hi,idx+1,false,__ATOMIC_RELEASE,__ATOMIC_RELAXED)){} nfetch++; break; } } break; } return r; }
+API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ if(m&&nfetch){ u32 hi=__atomic_load_n(&fetch_hi,__ATOMIC_ACQUIRE); for(u32 i=0;i<hi;i++)if(__atomic_load_n(&fetchers[i],__ATOMIC_ACQUIRE)==m){ __atomic_store_n(&fetchers[i],(VkShaderModule)VK_NULL_HANDLE,__ATOMIC_RELEASE); nfetch--; } } D(vkDestroyShaderModule)(d,m,a); }
+API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){ if(!nfetch||n>16)return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o); u32 hi=__atomic_load_n(&fetch_hi,__ATOMIC_ACQUIRE); VkGraphicsPipelineCreateInfo k[16]; VkPipelineColorBlendStateCreateInfo b[16]; for(u32 i=0;i<n;i++){ k[i]=ci[i]; bool reads=false; for(u32 j=0;j<k[i].stageCount&&!reads;j++)if(k[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&k[i].pStages[j].module){ VkShaderModule fm=k[i].pStages[j].module; for(u32 t=0;t<hi;t++)if(__atomic_load_n(&fetchers[t],__ATOMIC_ACQUIRE)==fm){ reads=true; break; } } if(reads&&k[i].pColorBlendState){ b[i]=*k[i].pColorBlendState; b[i].flags|=VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT; k[i].pColorBlendState=&b[i]; } } return D(vkCreateGraphicsPipelines)(d,pc,n,k,a,o); }
 
 // Smaller and smaller copies of a picture (its mip levels): DDGR halves the sides until both are 0, although a side is never less than 1. For a picture of 150 x 1250 the ninth level is asked for as 0 x 4.
 // Turnip takes the last column to be 0-1, the GPU writes 16384 pixels a row far behind the picture and hangs, and with it HarmonyOS' whole screen (the clock's list did it). A side of 0 becomes 1; what cannot be put right is left out.
@@ -229,7 +261,14 @@ static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance,const ch
 API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){ static int rs=-1; int v=__atomic_load_n(&rs,__ATOMIC_ACQUIRE); if(v<0){ char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255); if(f>=0)close(f); b[n>0?n:0]=0; v=strstr(b,"render_service")!=nullptr?1:0; __atomic_store_n(&rs,v,__ATOMIC_RELEASE); } if(v)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g); }
 static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
  E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
-static PFN_vkVoidFunction look(const char*n){ for(auto&e:mine)if(!strcmp(e.n,n))return e.f; return nullptr; }
+static PFN_vkVoidFunction look(const char*n){
+  if(n[0]!='v'||n[1]!='k')return nullptr;
+  char c=n[2];
+  // 拦截表首字母仅含 A/B/C/D/E/G/Q/S，其余直接跳过
+  if(c!='A'&&c!='B'&&c!='C'&&c!='D'&&c!='E'&&c!='G'&&c!='Q'&&c!='S')return nullptr;
+  for(auto&e:mine)if(e.n[2]==c&&!strcmp(e.n+3,n+3))return e.f;
+  return nullptr;
+}
 static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance i,const char*n){ if(!n||!load())return nullptr; if(auto f=look(n))return f; return tu_gipa(i,n); }
 static VKAPI_ATTR PFN_vkVoidFunction x_vkGetDeviceProcAddr(VkDevice d,const char*n){ if(!n)return nullptr; if(auto f=look(n))return f; auto gd=__atomic_load_n(&tu_gdpa,__ATOMIC_ACQUIRE); if(!gd){ gd=I(vkGetDeviceProcAddr); __atomic_store_n(&tu_gdpa,gd,__ATOMIC_RELEASE); } return gd?gd(d,n):nullptr; }
 EXPORT PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance i,const char*n){ return x_vkGetInstanceProcAddr(i,n); }

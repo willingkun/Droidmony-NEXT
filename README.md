@@ -26,7 +26,9 @@ Droidmony-NEXT (based on [NarYuki/Droidmony](https://github.com/NarYuki/Droidmon
 - **GPU graphics.** The interface, its glass effects and WebGL are drawn by the phone's GPU, on 120 Hz screens too.
 - **Sound and cameras.** HarmonyOS uses the phone's speaker, microphone and cameras.
 - **In step with your phone.** Network, SIM status, battery, clock and time zone follow Android.
-- **Install `.hap` apps.** Unsigned ones too: Droidmony signs them on the phone.
+- **Install `.hap` apps without AppGallery.** Multi-file SAF import, private drop-folder batch import (`tools/sideload_push.py`), and temporary LAN browser upload with pre-install permission inspection and optional ACL signing.
+- **File Manager bridge.** Container downloads and documents sync automatically to your phone's `Download/HarmonyOS/` folder, plus a built-in `DocumentsProvider` fallback.
+- **Reusable local firmware cache.** Auto-discovers and migrates 7–12 GB HarmonyOS firmware zips across reinstalls without re-downloading.
 - **Change what is inside.** Edit the model and serial number, open a root shell, read the logs, or start HUAWEI's own recovery.
 - **Three-finger menu.** Swipe down for the on-screen PC keyboard, the performance overlay and power options. A button on the screen can open it too.
 
@@ -57,7 +59,7 @@ More in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Getting started
 
-1. Download the APK from the [releases](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/releases/latest) and install it, or [build it yourself](docs/building.md).
+1. Download the APK from the [releases](https://github.com/willingkun/Droidmony-NEXT/releases/latest) and install it, or [build it yourself](docs/building.md).
 2. Open Droidmony and lift the limits on battery and processes in its setup. HarmonyOS runs more than 100 processes.
 3. Create a container. The app downloads the firmware from HUAWEI's server (7 GB, or 12 GB for the desktop), or takes an update package you already have.
 4. Start it, and go through the setup guide.
@@ -66,7 +68,7 @@ Android 12 and Linux 4.19 or newer are needed. Making a container needs 13 GB of
 
 ## Taking part
 
-Faults, requests and reports on phones are welcome as [issues](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues/new/choose), questions in the [discussions](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says how, also for pull requests. Translations into your language are welcome: [how to translate](docs/translating.md). Please report security problems [in private](SECURITY.md).
+Faults, requests and reports on phones are welcome as [issues](https://github.com/willingkun/Droidmony-NEXT/issues/new/choose), questions in the [discussions](https://github.com/willingkun/Droidmony-NEXT/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says how, also for pull requests. Translations into your language are welcome: [how to translate](docs/translating.md). Please report security problems [in private](SECURITY.md).
 
 ## Legal
 

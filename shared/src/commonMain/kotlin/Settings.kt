@@ -44,10 +44,14 @@ class Settings(text: String = "") {
         const val MENU = "menu"
         /** Whether GitHub is asked for a new Droidmony at the start; the version the user has put off, and the last one a notification told of. */
         const val CHECK = "update.check"; const val LATER = "update.later"; const val TOLD = "update.told"
+        /** 在线下载固件时是否同步保留到共享目录 Download/Droidmony，以及发现外部本地安装包时是否自动归集迁移。 */
+        const val KEEP_ZIP = "zip.keep"; const val AUTO_MIGRATE = "zip.migrate"
+        /** 是否自动将容器内的下载/文档目录实时双向映射到真实手机文件管理（Download/HarmonyOS/<容器>/）。 */
+        const val SHARE_FILES = "files.share"
 
         val DEFAULTS = mapOf(
             KIND to "phone", AWAKE to "1", CAMERA to "1", MIC to "1", LOOK to "natural", STRENGTH to "100", SIZE to "600", FULL to "1", VOLUME to "1",
-            OVERLAY to "0", GLASS to "0", HDR to "0", JOURNAL to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1",
+            OVERLAY to "0", GLASS to "0", HDR to "0", JOURNAL to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
         )
     }
 }

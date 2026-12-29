@@ -26,7 +26,9 @@ Droidmony-NEXT（[NarYuki/Droidmony](https://github.com/NarYuki/Droidmony) ベ�
 - **GPU描画。** 画面、ガラス表現、WebGLをスマホのGPUで描きます。120Hzの画面にも対応しています。
 - **音とカメラ。** HarmonyOSから、Androidのスピーカー、マイク、カメラを使えます。
 - **Androidと連動。** ネットワーク、SIMの状態、電池、時計、タイムゾーンはAndroidに合わせて変わります。
-- **`.hap` をインストール。** 未署名でも、Droidmonyがスマホ上で署名して入れます。
+- **AppGallery 不要の `.hap` サイドロード。** 複数ファイル選択・専用インポートフォルダ一括転送（`tools/sideload_push.py`）・LAN ブラウザ転送に対応し、自動署名・権限プレビュー・ACL 切替を備えています。
+- **端末ファイル管理と直接連携。** コンテナ内のダウンロード・書類を端末の `Download/HarmonyOS/` へリアルタイム双方向同期し、システム標準 `DocumentsProvider` にも対応します。
+- **ローカルファームウェアの自動検出と移行。** 7〜12 GB のローカル zip を自動検出・再開ダウンロード・再利用でき、再インストール時の再ダウンロードを防ぎます。
 - **システムの編集。** 型番やシリアル番号を変えたり、rootシェルやログ、HUAWEI純正のリカバリーを開いたりできます。
 - **3本指メニュー。** 上からスワイプすると、PC配列のキーボード、パフォーマンス表示、電源メニューが出ます。画面上のボタンでも開けます。
 
@@ -57,7 +59,7 @@ HarmonyOSのプロセスは、1つずつがアプリの中の普通のLinuxプ�
 
 ## はじめかた
 
-1. [リリース](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/releases/latest)からAPKをダウンロードして、インストールします。[自分でビルド](docs/building.md)することもできます。
+1. [リリース](https://github.com/willingkun/Droidmony-NEXT/releases/latest)からAPKをダウンロードして、インストールします。[自分でビルド](docs/building.md)することもできます。
 2. Droidmonyを開き、初回セットアップで電池とプロセス数の制限を外します。HarmonyOSは100個以上のプロセスを使います。
 3. コンテナを作ります。ファームウェアはアプリがHUAWEIのサーバーからダウンロードします（7GB、デスクトップは12GB）。手持ちのアップデートファイルも使えます。
 4. 起動して、初期設定を進めます。
@@ -66,7 +68,7 @@ Android 12以降、カーネル4.19以上が必要です。コンテナの作成
 
 ## 参加する
 
-不具合、要望、スマホでの動作報告は[issue](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues/new/choose)へ、質問は[Discussions](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions)へお願いします。プルリクエストの送り方は[CONTRIBUTING.ja.md](CONTRIBUTING.ja.md)にあります。アプリの翻訳も受け付けています（[翻訳のしかた](docs/translating.ja.md)）。脆弱性は[非公開で報告](SECURITY.md#セキュリティ)してください。
+不具合、要望、スマホでの動作報告は[issue](https://github.com/willingkun/Droidmony-NEXT/issues/new/choose)へ、質問は[Discussions](https://github.com/willingkun/Droidmony-NEXT/discussions)へお願いします。プルリクエストの送り方は[CONTRIBUTING.ja.md](CONTRIBUTING.ja.md)にあります。アプリの翻訳も受け付けています（[翻訳のしかた](docs/translating.ja.md)）。脆弱性は[非公開で報告](SECURITY.md#セキュリティ)してください。
 
 ## 権利表記
 

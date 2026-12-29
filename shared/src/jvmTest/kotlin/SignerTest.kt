@@ -1,6 +1,8 @@
 package droidmony
 
 import java.io.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.*
 import kotlin.test.*
 
@@ -26,4 +28,79 @@ class SignerTest {
             assertFalse(Signer.trusted(d, k)); assertTrue(Signer.trust(d, k)); assertTrue(Signer.trusted(d, k)); assertFalse(Signer.trust(d, k)); val s = (Json.parse(File(d, "trusted_apps_sources.json").readText()) as Map<*, *>)["trust-app-source"] as List<*>; assertEquals(2, s.size); assertEquals("one", (s[0] as Map<*, *>)["name"]); assertEquals("x", (Json.parse(File(d, "trusted_root_ca.json").readText()) as Map<*, *>)["C=A"])
             assertTrue(Signer.trust(d, Signer.keys(File(d, "other")))); assertEquals(2, ((Json.parse(File(d, "trusted_apps_sources.json").readText()) as Map<*, *>)["trust-app-source"] as List<*>).size)
         } finally { d.deleteRecursively() } }
+
+    /** 从已签名的 HAP 文件中直接解析出签名块内的 Profile JSON（纯 JVM，跨平台验证）。 */
+    @Suppress("UNCHECKED_CAST")
+    private fun extractProfile(hap: File): Map<String, Any?> = RandomAccessFile(hap, "r").use { r ->
+        val size = r.length()
+        val tailLen = minOf(size, 65557L).toInt()
+        val tail = ByteArray(tailLen); r.seek(size - tailLen); r.readFully(tail)
+        val tb = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN)
+        val eocd = (tailLen - 22 downTo 0).first { tb.getInt(it) == 0x06054b50 && (tb.getShort(it + 20).toInt() and 0xffff) == tailLen - 22 - it }
+        val cdOff = tb.getInt(eocd + 16).toLong() and 0xffffffffL
+        val footer = ByteArray(32); r.seek(cdOff - 32); r.readFully(footer)
+        val fb = ByteBuffer.wrap(footer).order(ByteOrder.LITTLE_ENDIAN)
+        val blockCount = fb.getInt(0)
+        val blockSize = fb.getLong(4)
+        val blockStart = cdOff - blockSize
+        val headers = ByteArray(blockCount * 12); r.seek(blockStart); r.readFully(headers)
+        val hb = ByteBuffer.wrap(headers).order(ByteOrder.LITTLE_ENDIAN)
+        var profOff = -1L; var profLen = 0
+        for (i in 0 until blockCount) {
+            val type = hb.getInt(i * 12)
+            val len = hb.getInt(i * 12 + 4)
+            val off = hb.getInt(i * 12 + 8).toLong() and 0xffffffffL
+            if (type == 0x20000002) { profOff = blockStart + off; profLen = len; break }
+        }
+        assertTrue(profOff >= 0 && profLen > 0, "profile block missing")
+        val p7 = ByteArray(profLen); r.seek(profOff); r.readFully(p7)
+        val key = "\"version-name\"".toByteArray(Charsets.UTF_8)
+        val keyPos = (0..p7.size - key.size).first { idx -> key.indices.all { j -> p7[idx + j] == key[j] } }
+        val start = (keyPos downTo 0).first { p7[it].toInt().toChar() == '{' }
+        var depth = 0; var end = -1
+        for (idx in start until p7.size) {
+            when (p7[idx].toInt().toChar()) {
+                '{' -> depth++
+                '}' -> { depth--; if (depth == 0) { end = idx + 1; break } }
+            }
+        }
+        assertTrue(end > start, "profile json truncated")
+        Json.parse(String(p7, start, end - start, Charsets.UTF_8)) as Map<String, Any?>
+    }
+
+    @Test fun aclsOption() {
+        val d = File(System.getProperty("java.io.tmpdir"), "acl-test-" + System.nanoTime())
+        d.mkdirs()
+        try {
+            val k = Signer.keys(File(d, "keys"))
+            val src = File(d, "in.hap"); made(src)
+
+            // 1. 默认 acls = null：与旧行为完全一致，包含所有声明权限
+            val defOut = File(d, "default.hap")
+            var lastP = 0f
+            val aboutDef = Signer.hap(src, defOut, k, listOf("ohos.permission.CAMERA")) { lastP = it }
+            assertTrue(Signer.signed(defOut))
+            assertTrue(lastP > 0f)
+            assertEquals(contents(src), contents(defOut))
+            assertEquals("dev.msh.test", aboutDef.bundle)
+            val defProf = extractProfile(defOut)
+            val defAcls = (defProf["acls"] as Map<*, *>)["allowed-acls"] as List<*>
+            assertEquals(listOf("ohos.permission.INTERNET", "ohos.permission.CAMERA"), defAcls)
+
+            // 2. 显式 acls = emptyList()：仅普通权限，allowed-acls 为空且包结构与签名仍合法
+            val noAclOut = File(d, "noacl.hap")
+            var noAclP = 0f
+            val aboutNoAcl = Signer.hap(src, noAclOut, k, listOf("ohos.permission.CAMERA"), emptyList()) { noAclP = it }
+            assertTrue(Signer.signed(noAclOut))
+            assertTrue(noAclP > 0f)
+            assertEquals(contents(src), contents(noAclOut))
+            assertEquals("dev.msh.test", aboutNoAcl.bundle)
+            val noAclProf = extractProfile(noAclOut)
+            val noAclList = (noAclProf["acls"] as Map<*, *>)["allowed-acls"] as List<*>
+            assertTrue(noAclList.isEmpty(), "expected empty allowed-acls, got $noAclList")
+            assertEquals("dev.msh.test", (noAclProf["bundle-info"] as Map<*, *>)["bundle-name"])
+        } finally {
+            d.deleteRecursively()
+        }
+    }
 }

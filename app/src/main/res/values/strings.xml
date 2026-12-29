@@ -695,4 +695,129 @@
     <string name="deleting_recovery">Deleting…</string>
     <string name="droidmony_recovery">Droidmony recovery</string>
 
+    <!-- ==== Local firmware packages & migration ==== -->
+
+    <string name="download_and_save_zip">Download and save package</string>
+    <!-- %1$s: path of local firmware zip -->
+    <string name="reusing_local_package_log">Reusing local package: %1$s</string>
+    <!-- %1$s: path of saved firmware zip -->
+    <string name="saved_local_package_log">Saved package to %1$s</string>
+    <string name="migrate_to_shared_step">Migrate to shared folder</string>
+    <string name="all_files_access">All files access</string>
+    <string name="all_files_access_note">Auto-detect existing HarmonyOS zip packages and reuse them across reinstalls</string>
+    <string name="local_firmware_packages">Local firmware packages</string>
+    <string name="local_packages_none">None found</string>
+    <!-- %1$s: package count; %2$s: total size -->
+    <string name="local_packages_summary">%1$s package(s) · %2$s</string>
+    <!-- %1$s: count of auto-migrated packages; %2$s: shared folder label -->
+    <string name="auto_migrated_count">Auto-migrated %1$s package(s) to %2$s</string>
+    <string name="delete_local_package_title">Delete firmware package?</string>
+    <!-- %1$s: file name; %2$s: size -->
+    <string name="delete_local_package_body">Delete %1$s (%2$s) from storage? Existing containers will not be affected.</string>
+    <string name="delete_local_package_failed">Could not delete this package. Try removing it in the system file manager.</string>
+    <string name="delete_partial_title">Delete unfinished download?</string>
+    <!-- %1$s: file name; %2$s: cached bytes -->
+    <string name="delete_partial_body">Delete %1$s (%2$s cached)? The next download will start from the beginning.</string>
+    <string name="scanning_local_packages">Scanning local firmware packages…</string>
+    <!-- %1$s: shared folder label -->
+    <string name="shared_cache_desc">Packages saved in %1$s stay on the phone even if you reinstall or switch APK packages.</string>
+    <string name="shared_cache_title">Shared firmware cache</string>
+    <string name="rescan_packages">Rescan</string>
+    <string name="add_scan_folder">Add folder</string>
+    <string name="all_files_access_banner">Allow all files access to automatically find HarmonyOS zip packages in Downloads or cloud folders, migrate them, and resume interrupted downloads.</string>
+    <string name="grant_all_files_access">Allow access</string>
+    <string name="choose_zip_manually">Choose zip file</string>
+    <string name="cache_and_migration_settings">Caching &amp; migration</string>
+    <!-- %1$s: shared folder label -->
+    <string name="cache_and_migration_note">Firmware packages kept in %1$s are detected automatically on new installs without downloading 7–12 GB again.</string>
+    <string name="keep_downloaded_zip">Save downloaded zip to shared folder</string>
+    <!-- %1$s: shared folder label -->
+    <string name="keep_downloaded_zip_note">Keep a reusable copy in %1$s (supports resuming interrupted downloads)</string>
+    <string name="auto_migrate_external_zips">Auto-migrate external packages</string>
+    <!-- %1$s: shared folder label -->
+    <string name="auto_migrate_external_zips_note">Move detected HarmonyOS zips from Download/cloud folders into %1$s automatically</string>
+    <!-- %1$s: count of external packages; %2$s: shared folder label -->
+    <string name="external_packages_found_hint">%1$s package(s) were found outside %2$s. You can use them directly or migrate them into the shared folder.</string>
+    <string name="no_local_packages_yet">No local firmware packages found</string>
+    <!-- %1$s: shared folder label -->
+    <string name="no_local_packages_hint">Download a firmware once with caching enabled, put a HarmonyOS update zip into %1$s, or pick an existing zip file.</string>
+    <string name="incomplete_downloads_title">Unfinished downloads</string>
+    <string name="incomplete_downloads_note">Create a container with the same firmware to continue from where it stopped, or delete to free space.</string>
+    <string name="in_shared_cache_badge">Shared folder (Download/Droidmony)</string>
+    <!-- %1$s: folder location -->
+    <string name="external_location_badge">Found in %1$s</string>
+    <string name="use_this_package">Create container</string>
+    <string name="migrate_to_shared_btn">Migrate to shared</string>
+    <!-- %1$s: number of local packages found -->
+    <string name="local_packages_detected_title">Found %1$s local firmware package(s)</string>
+    <string name="use_local_package_skip_dl">Use local package (no download)</string>
+    <string name="view_found_local_packages">Choose from found packages</string>
+    <!-- %1$s: number of local packages found -->
+    <string name="local_packages_detected_sub">Found %1$s package(s) ready to use</string>
+    <string name="local_match_found_title">This firmware is already on your phone</string>
+    <!-- %1$s: cached bytes size -->
+    <string name="resume_from_cached_part">Cached %1$s found — download will resume</string>
+    <!-- %1$s: number of local packages found -->
+    <string name="auto_found_packages_heading">Detected on this phone (%1$s)</string>
+    <!-- %1$s: shared folder label -->
+    <string name="migrate_selected_to_shared">Migrate selected package to %1$s</string>
+    <string name="reusing_local_short">Using local package (0 B)</string>
+    <string name="save_zip_to">Save package to</string>
+    <string name="package_location">Package location</string>
+    <string name="turn_off_keep_zip_for_space">Do not save zip (saves 7–12 GB space)</string>
+
+    <!-- ==== External package import & sideload confirmation ==== -->
+
+    <!-- %1$s: maximum preview file size -->
+    <string name="preview_file_too_large">Package exceeds the %1$s preview limit</string>
+    <!-- %1$s: maximum number of packages inside an .app archive -->
+    <string name="too_many_packages_in_app">This .app archive contains more than %1$s packages</string>
+    <string name="more_import_options">More import options</string>
+    <string name="choose_package_files">Choose package files</string>
+    <string name="install_from_drop_folder">Install from drop folder</string>
+    <string name="import_from_computer_browser">Import from computer browser</string>
+    <string name="confirm_install_title">Confirm package installation</string>
+    <string name="reading_package_info">Reading package information…</string>
+    <string name="resign_identity_notice">Unsigned or untrusted packages will be signed with this container\'s sideload certificate. Re-signing replaces the original signature identity.</string>
+    <string name="package_signed_label">Signed</string>
+    <string name="package_unsigned_label">Unsigned</string>
+    <!-- %1$s: number of inner hap/hsp packages -->
+    <string name="package_entries_count">%1$s packages</string>
+    <!-- %1$s: number of requested permissions -->
+    <string name="package_permissions_count">%1$s requested permission(s)</string>
+    <string name="package_no_permissions">No extra permissions requested</string>
+    <string name="show_permissions">View permissions</string>
+    <string name="hide_permissions">Hide</string>
+    <string name="acl_grant_mode">Permission signing mode</string>
+    <string name="acl_grant_include">Include declared ACL permissions</string>
+    <string name="acl_grant_normal_only">Normal permissions only</string>
+    <string name="acl_grant_caution">Grant ACL permissions only to packages from trusted sources.</string>
+    <string name="install_action">Install</string>
+    <string name="drop_folder_title">Install from drop folder</string>
+    <!-- %1$s: private drop folder path -->
+    <string name="drop_folder_hint">Private folder: %1$s\nUse tools/sideload_push.py on a computer to push packages here.</string>
+    <string name="drop_folder_empty">No .hap, .hsp or .app files found in this folder yet.</string>
+    <string name="select_all">Select all</string>
+    <string name="deselect_all">Deselect all</string>
+    <string name="lan_import_title">Import from computer browser</string>
+    <string name="lan_import_desc">Open the address below in a browser on the same Wi-Fi network to upload .hap, .hsp or .app files. The server closes automatically after 10 minutes.</string>
+    <!-- %1$s: remaining time mm:ss -->
+    <string name="lan_import_expires_in">Closes automatically in %1$s</string>
+    <!-- %1$s: file name; %2$s: percent -->
+    <string name="lan_import_uploading">Uploading %1$s (%2$s%%)</string>
+    <string name="lan_import_waiting">Waiting for uploaded files…</string>
+    <string name="lan_import_copied">Import URL copied</string>
+    <string name="lan_import_stopped">Server stopped</string>
+
+    <!-- ==== Shared container downloads to phone file manager ==== -->
+
+    <string name="share_files_title">Mirror downloads to phone file manager</string>
+    <!-- %1$s: target folder path on the phone -->
+    <string name="share_files_path_note">Automatically sync container downloads and documents with %1$s</string>
+    <string name="share_files_need_permission">Allow all files access to show container downloads directly in your phone\'s File Manager under Download. Without it, you can still browse them from the system Files app sidebar.</string>
+    <string name="share_files_sync_now">Sync now</string>
+    <string name="share_files_syncing">Syncing…</string>
+    <!-- %1$s: total file count; %2$s: target folder path on the phone -->
+    <string name="share_files_synced">Synced to %2$s (%1$s file(s))</string>
+
 </resources>

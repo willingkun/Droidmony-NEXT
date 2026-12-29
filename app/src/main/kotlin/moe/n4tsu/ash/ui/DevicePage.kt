@@ -49,7 +49,7 @@ import kotlinx.coroutines.*
             page(R.drawable.ic_apps, t(R.string.apps), t(R.string.install_hap)) { open("apps") }
             page(R.drawable.ic_description, t(R.string.logs), "hilog · kernel · init · runtime") { open("logs") }
             page(R.drawable.ic_terminal, t(R.string.root_shell), if (l.sessions[d.id] != null) t(R.string.open_device) else t(R.string.type_commands)) { open("shell") }
-            page(R.drawable.ic_folder, t(R.string.files), t(R.string.look_and_edit)) { open("files") }
+            page(R.drawable.ic_folder, t(R.string.files), if (d.conf.on(Settings.SHARE_FILES)) SharedFiles.displayPath(c, d.id, d.name) else t(R.string.look_and_edit)) { open("files") }
             page(R.drawable.ic_tune, t(R.string.system_device), d.conf["device.name"].ifEmpty { t(R.string.identity_display) }) { open("system") }
             page(R.drawable.ic_info, t(R.string.about_this_container), if (due) t(R.string.upgraded_at_the_next_start) else t(R.string.origin_versions_upgrades)) { open("about") }
         }

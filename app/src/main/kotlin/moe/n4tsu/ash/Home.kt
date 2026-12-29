@@ -27,7 +27,7 @@ class Home : ComponentActivity() {
     }
     override fun onNewIntent(i: android.content.Intent) { super.onNewIntent(i); page(i) }
     /** From the notification: to the work that goes on. */
-    private var wanted by mutableStateOf<String?>(null); private fun page(i: android.content.Intent) { if (i.getStringExtra("page") == "jobs") { i.removeExtra("page"); wanted = Installer.jobs.firstOrNull { it.big }?.let { "job/${it.number}" } }; if (i.getStringExtra("page") == "update") { i.removeExtra("page"); if (live.updates.isNotEmpty()) live.news = true else MainScope().launch { live.check(true) } }; i.getStringExtra("route")?.takeIf { Regex("device/[a-z0-9-]+(/[a-z]+)?").matches(it) }?.let { i.removeExtra("route"); wanted = it } }
+    private var wanted by mutableStateOf<String?>(null); private fun page(i: android.content.Intent) { if (i.getStringExtra("page") == "jobs") { i.removeExtra("page"); wanted = Installer.jobs.firstOrNull { it.big }?.let { "job/${it.number}" } }; if (i.getStringExtra("page") == "update") { i.removeExtra("page"); if (live.updates.isNotEmpty()) live.news = true else MainScope().launch { live.check(true) } }; i.getStringExtra("route")?.takeIf { Regex("(packages|new|device/[a-z0-9-]+(/[a-z]+)?)").matches(it) }?.let { i.removeExtra("route"); wanted = it } }
     /** Sees the window's touches before the pages do; true: they are not for the pages (Practice.kt). */
     var first: ((android.view.MotionEvent) -> Boolean)? = null; private var away = false
     override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean { val mine = first?.invoke(e) == true; if (!mine) { away = false; return super.dispatchTouchEvent(e) }
@@ -44,7 +44,7 @@ class Home : ComponentActivity() {
         // a route per page: "", "app", "device/ID", "device/ID/logs" ...
         val stack = rememberSaveable(saver = listSaver({ it.toList() }, { mutableStateListOf(*it.toTypedArray()) })) { mutableStateListOf(if (Store.app(this).on(Settings.SETUP)) "" else "setup") }; val hold = rememberSaveableStateHolder()
         val back = { if (stack.size > 1) { hold.removeState(stack.last()); stack.removeAt(stack.size - 1) } }; val open = { r: String -> if (stack.last() != r) stack.add(r) }
-        var tab by rememberSaveable { mutableIntStateOf(0) }; LaunchedEffect(wanted) { wanted?.let { w -> wanted = null; while (stack.size > 1) stack.removeAt(stack.size - 1); val p = w.split('/'); if (p[0] == "device" && p.size > 2) open("device/${p[1]}"); open(w) } }
+        var tab by rememberSaveable { mutableIntStateOf(0) }; var pickedZip by remember { mutableStateOf<LocalZip?>(null) }; LaunchedEffect(wanted) { wanted?.let { w -> wanted = null; while (stack.size > 1) stack.removeAt(stack.size - 1); val p = w.split('/'); if (p[0] == "device" && p.size > 2) open("device/${p[1]}"); open(w) } }
         if (live.news && stack[0] != "setup") UpdateDialog(live.updates) { live.news = false; Updates.quiet(this) }
         BackHandler(stack.size == 1 && tab == 1 && stack[0] == "") { tab = 0 }
         var pulled by remember { mutableFloatStateOf(0f) }
@@ -54,8 +54,9 @@ class Home : ComponentActivity() {
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.graphicsLayerPulled { pulled }) { hold.SaveableStateProvider(st.last()) { val w = st.last().split('/'); val id = w.getOrElse(1) { "" }
                 val d = live.device(id)
                 when { w[0] == "" -> Tabs(tab, { tab = it }, open); w[0] == "licenses" -> LicensesPage(back, open); w[0] == "license" -> LicensePage(id, back); w[0] == "processes" -> ProcessPage(back)
+                    w[0] == "packages" -> PackagesPage(back, open) { zip -> pickedZip = zip; open("new") }
                     w[0] == "setup" -> { val first = stack.first() == "setup"; val done = { Store.app(this@Home, Settings.SETUP, "1"); if (first) stack[0] = "" else back() }; SetupPage(first, done, if (live.known && live.devices.isEmpty() && Installer.jobs.isEmpty()) ({ done(); open("new") }) else null) }
-                    w[0] == "new" -> CreatePage(live.device(id), back) { j -> back(); open("job/${j.number}") }
+                    w[0] == "new" -> CreatePage(live.device(id), pickedZip, { pickedZip = null; back() }) { j -> pickedZip = null; back(); open("job/${j.number}") }
                     w[0] == "job" -> { val j = Installer.jobs.firstOrNull { "${it.number}" == id }; if (j == null) LaunchedEffect(Unit) { if (stack.last() == st.last()) back() } else JobPage(j, back) { r -> back(); open(r) } }
                     d == null -> LaunchedEffect(live.devices) { if (live.devices.isNotEmpty() && stack.last() == st.last()) { while (stack.size > 1) stack.removeAt(stack.size - 1) } }
                     else -> when (w.getOrNull(2)) { null -> DevicePage(d, back, open); "speed" -> SpeedPage(d, back); "net" -> NetPage(d, back); "apps" -> AppsPage(d, back); "logs" -> LogsPage(d, back); "files" -> FilesPage(d, back); "about" -> w.getOrNull(3)?.toIntOrNull()?.let { UpgradePage(d, it, back) } ?: AboutPage(d, back) { open("device/$id/about/$it") }; "system" -> SystemPage(d, back) { open("device/$id/$it") }; "para" -> ParametersPage(d, back); "shell" -> ShellPage(d, back) } } } }

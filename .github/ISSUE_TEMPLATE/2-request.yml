@@ -17,5 +17,5 @@ body:
     attributes:
       label: Before you send it / 送る前に / 提交之前
       options:
-        - label: Nobody has asked for it in the [issues](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues?q=is%3Aissue) yet. / [ほかのissue](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues?q=is%3Aissue)に、同じ要望がないことを確認しました。 / 我已确认其他issue中没有相同的建议。
+        - label: Nobody has asked for it in the [issues](https://github.com/willingkun/Droidmony-NEXT/issues?q=is%3Aissue) yet. / [ほかのissue](https://github.com/willingkun/Droidmony-NEXT/issues?q=is%3Aissue)に、同じ要望がないことを確認しました。 / 我已确认其他issue中没有相同的建议。
           required: true

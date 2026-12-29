@@ -26,9 +26,21 @@ class Job(val title: String, val device: String?, val steps: List<String>, priva
 }
 
 /** Where a new container's system comes from: HUAWEI's server, or a package the user has. */
-class Firm(val name: String, val url: String? = null, val uri: Uri? = null, val pack: Pack? = null) {
-    fun source(c: Context, stop: () -> Boolean, waiting: (Boolean) -> Unit): Source = if (url != null) NetSource(url, stop, waiting) else {
-        val f = c.contentResolver.openFileDescriptor(uri!!, "r") ?: throw IOException(name); try { FileSource(android.os.ParcelFileDescriptor.AutoCloseInputStream(f).channel) } catch (e: IOException) { throw IOException(Store.say(c)(R.string.the_zip_cannot_be_read)) } }
+class Firm(val name: String, val url: String? = null, val uri: Uri? = null, val file: File? = null, val pack: Pack? = null) {
+    fun source(c: Context, stop: () -> Boolean, waiting: (Boolean) -> Unit): Source = when {
+        url != null -> NetSource(url, stop, waiting)
+        file != null -> {
+            val raf = java.io.RandomAccessFile(file, "r")
+            try { FileSource(raf.channel, raf) } catch (e: IOException) { try { raf.close() } catch (_: IOException) {}; throw IOException(Store.say(c)(R.string.the_zip_cannot_be_read)) }
+        }
+        else -> {
+            val f = c.contentResolver.openFileDescriptor(uri!!, "r") ?: throw IOException(name)
+            try {
+                val stream = android.os.ParcelFileDescriptor.AutoCloseInputStream(f)
+                FileSource(stream.channel, stream)
+            } catch (e: IOException) { try { f.close() } catch (_: IOException) {}; throw IOException(Store.say(c)(R.string.the_zip_cannot_be_read)) }
+        }
+    }
 }
 
 /** Makes, copies and removes devices, and installs apps. One thing at a time, on a thread of its own. */
@@ -66,25 +78,106 @@ object Installer {
     fun tidy(c: Context) { if (jobs.any { it.running }) return; val rest = c.filesDir.listFiles()?.filter { it.name.startsWith("part.") || it.name.startsWith("gone.") } ?: return; if (rest.isNotEmpty()) worker.execute { rest.forEach { try { wipe(it) } catch (e: IOException) { } } } }
 
     /**
-     * A new container out of an update package. The package is read once from front to back, from the server or the file, and never stored: each image lies on the phone only until its files are taken out,
-     * and while that happens the next one already comes in.
+     * A new container out of an update package.
+     * - 当从网络下载且 `keepZip=true` 时，先将固件完整下载（支持断点续传）保存至共享目录 Download/Droidmony，
+     *   再从本地高速解压创建容器；下次换装或重装 APK 时自动命中复用，无需重复下载。
+     * - 当 `keepZip=false` 或直接传入本地安装包时，单趟流式解压，不产生额外 zip 占用。
      */
-    fun install(c: Context, from: Firm, name: String, kind: String, say: Say): Job {
-        val id = Fleet.fresh(Store.all(c).map { it.id } + jobs.filter { it.running }.mapNotNull { it.device } + (c.filesDir.list()?.toList() ?: emptyList())); val part = File(c.filesDir, "part.$id"); val net = from.url != null
-        val j = Job(name, id, listOf(say(R.string.check_the_firmware), if (net) say(R.string.download_and_unpack) else say(R.string.unpack), say(R.string.unpack_the_rest), say(R.string.adapt_it_to_the_phone), say(R.string.make_the_security_chip), say(R.string.finish)), if (net) listOf(1f, 90f, 5f, 2f, 1f, 1f) else listOf(1f, 80f, 15f, 2f, 1f, 1f), kind == "pc")
-        j.again = { install(c, from, name, kind, say) }; val hands = java.util.concurrent.Executors.newSingleThreadExecutor()
+    fun install(c: Context, from: Firm, name: String, kind: String, say: Say, keepZip: Boolean = false): Job {
+        val id = Fleet.fresh(Store.all(c).map { it.id } + jobs.filter { it.running }.mapNotNull { it.device } + (c.filesDir.list()?.toList() ?: emptyList())); val part = File(c.filesDir, "part.$id"); val net = from.url != null; val save = net && keepZip
+        val steps = if (save) listOf(say(R.string.check_the_firmware), say(R.string.download_and_save_zip), say(R.string.unpack), say(R.string.unpack_the_rest), say(R.string.adapt_it_to_the_phone), say(R.string.make_the_security_chip), say(R.string.finish))
+            else listOf(say(R.string.check_the_firmware), if (net) say(R.string.download_and_unpack) else say(R.string.unpack), say(R.string.unpack_the_rest), say(R.string.adapt_it_to_the_phone), say(R.string.make_the_security_chip), say(R.string.finish))
+        val shares = if (save) listOf(1f, 65f, 25f, 5f, 2f, 1f, 1f) else if (net) listOf(1f, 90f, 5f, 2f, 1f, 1f) else listOf(1f, 80f, 15f, 2f, 1f, 1f)
+        val j = Job(name, id, steps, shares, kind == "pc")
+        j.again = { install(c, from, name, kind, say, keepZip) }; val hands = java.util.concurrent.Executors.newSingleThreadExecutor()
         return go(j, { hands.shutdownNow(); hands.awaitTermination(60, TimeUnit.SECONDS); if (part.exists()) wipe(part) }) {
-            at(0); val s = from.source(c, { stop }) { w -> main.post { waiting = w } }; val pack = Firmware.look(s); val need = Firmware.room(pack.offer?.kind ?: kind).first; if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
-            val root = File(part, "root"); if (!root.mkdirs()) throw IOException("$root"); var now: java.util.concurrent.Future<*>? = null; var what = ""
-            fun take(n: String, f: File) { if (stop) throw Stopped(); if (n.startsWith("updater")) Firmware.ramdisk(f, File(part, "recovery").also { it.mkdirs() })
-                else { val all = n == "system"; val e = android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { Image.unpack(it.fd, if (all) "system" else "", if (all) "" else "/$n", root.path, "/sys_prod/variant/region_comm/china/ai_model/llm", object : Image.Ear { override fun at(bytes: Long, name: String): Boolean { what = "$n  ${Meter.size(bytes)}"; return !stop } }) }; if (stop) throw Stopped(); if (e.isNotEmpty()) throw IOException("$n: $e") }; if (!f.delete()) throw IOException("$f"); what = "" }
-            fun rest() { try { now?.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e } }
-            at(1); var seen = 0L; var then = System.nanoTime(); var pace = 0.0
-            Firmware.unpack(s, pack, part, { n -> if (stop) throw Stopped(); val t = System.nanoTime(); if (t - then > 700_000_000L) { val v = (n - seen) / ((t - then) / 1e9); pace = if (pace == 0.0) v else pace * .8 + v * .2; seen = n; then = t; val v2 = pace; main.post { speed = v2.toLong(); left = if (v2 > 1) ((pack.packed - n) / v2).toLong() else null }; on(n.toFloat() / pack.packed, "${Meter.size(n)} / ${Meter.size(pack.packed)}") } }) { n, f -> rest(); now = hands.submit { take(n, f) } }
-            main.post { speed = 0; left = null }; at(2); while (now?.isDone == false) { on(null, what); Thread.sleep(300) }; rest(); hands.shutdown(); if (!File(part, "recovery/bin/updater").exists()) log("no recovery program")
-            at(3); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered()) }; Firmware.adjust(part, k, mine).forEach { log(it) }; mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
-            at(4); Chip.provision(File(root, "dev/msh_tee"))
-            at(5); val conf = Fleet.adopt("", k, name); conf[Fleet.VERSION] = pack.offer?.version ?: pack.version; conf[Fleet.MODEL] = pack.offer?.name ?: pack.model.substringBefore(';'); val r = born(c, k, if (net) "net" else "file"); r[Record.VERSION] = conf[Fleet.VERSION]; r[Record.MODEL] = conf[Fleet.MODEL]; r[Record.PACKAGE] = pack.version; r[Record.CODES] = pack.model; r[Record.SOURCE] = pack.offer?.id ?: from.name; r[Record.SIZE] = "${pack.size}"; Record.write(part, r); val to = Store.folder(c, id); if (!part.renameTo(to)) throw IOException("$to"); Store.write(Store.confFile(c, id), conf.toString())
+            at(0)
+            var activeFirm = from
+            var cachedZip: LocalZip? = null
+            if (save) {
+                val url = requireNotNull(from.url)
+                val matchedOffer = Firmware.offers.firstOrNull { it.url == url }
+                // 开始下载前先复查共享目录与本地是否已有完整缓存
+                cachedZip = LocalPackages.findCached(c, url, matchedOffer)
+                if (cachedZip != null) {
+                    log(say(R.string.reusing_local_package_log, cachedZip.location + "/" + cachedZip.name))
+                    activeFirm = cachedZip.toFirm()
+                    at(1); on(1f, Meter.size(cachedZip.size))
+                } else {
+                    val netSrc = NetSource(url, { stop }, { w -> main.post { waiting = w } })
+                    netSrc.use { ns ->
+                        val remotePack = Firmware.look(ns)
+                        val alreadyPart = LocalPackages.partialBytes(url, remotePack.offer ?: matchedOffer)
+                        val extraZip = (ns.size - alreadyPart).coerceAtLeast(0L)
+                        val need = Firmware.room(remotePack.offer?.kind ?: kind).first + extraZip
+                        if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
+                        at(1)
+                        var seen = alreadyPart; var then = System.nanoTime(); var pace = 0.0
+                        val saved = LocalPackages.downloadToShared(c, ns, url, remotePack.offer ?: matchedOffer, { stop }) { n ->
+                            if (stop) throw Stopped()
+                            val t = System.nanoTime()
+                            if (t - then > 700_000_000L || n >= ns.size) {
+                                val dt = (t - then) / 1e9
+                                if (dt > 0.05 && n >= seen) {
+                                    val v = (n - seen) / dt
+                                    pace = if (pace == 0.0) v else pace * .8 + v * .2
+                                    seen = n; then = t
+                                    val v2 = pace
+                                    main.post { speed = v2.toLong(); left = if (v2 > 1) ((ns.size - n) / v2).toLong() else null }
+                                }
+                                on(n.toFloat() / ns.size, "${Meter.size(n)} / ${Meter.size(ns.size)}")
+                            }
+                        }
+                        main.post { speed = 0; left = null; waiting = false }
+                        log(say(R.string.saved_local_package_log, saved.location + "/" + saved.name))
+                        activeFirm = saved.toFirm()
+                    }
+                }
+            }
+
+            val stepShift = if (save) 1 else 0
+            activeFirm.source(c, { stop }) { w -> main.post { waiting = w } }.use { s ->
+                val pack = Firmware.look(s); val need = Firmware.room(pack.offer?.kind ?: kind).first; if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
+                val root = File(part, "root"); if (!root.mkdirs()) throw IOException("$root"); var now: java.util.concurrent.Future<*>? = null; var what = ""
+                fun take(n: String, f: File) { if (stop) throw Stopped(); if (n.startsWith("updater")) Firmware.ramdisk(f, File(part, "recovery").also { it.mkdirs() })
+                    else { val all = n == "system"; val e = android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { Image.unpack(it.fd, if (all) "system" else "", if (all) "" else "/$n", root.path, "/sys_prod/variant/region_comm/china/ai_model/llm", object : Image.Ear { override fun at(bytes: Long, name: String): Boolean { what = "$n  ${Meter.size(bytes)}"; return !stop } }) }; if (stop) throw Stopped(); if (e.isNotEmpty()) throw IOException("$n: $e") }; if (!f.delete()) throw IOException("$f"); what = "" }
+                fun rest() { try { now?.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e } }
+                at(1 + stepShift); var seen = 0L; var then = System.nanoTime(); var pace = 0.0
+                Firmware.unpack(s, pack, part, { n -> if (stop) throw Stopped(); val t = System.nanoTime(); if (t - then > 700_000_000L) { val v = (n - seen) / ((t - then) / 1e9); pace = if (pace == 0.0) v else pace * .8 + v * .2; seen = n; then = t; val v2 = pace; main.post { speed = v2.toLong(); left = if (v2 > 1) ((pack.packed - n) / v2).toLong() else null }; on(n.toFloat() / pack.packed, "${Meter.size(n)} / ${Meter.size(pack.packed)}") } }) { n, f -> rest(); now = hands.submit { take(n, f) } }
+                main.post { speed = 0; left = null }; at(2 + stepShift); while (now?.isDone == false) { on(null, what); Thread.sleep(300) }; rest(); hands.shutdown(); if (!File(part, "recovery/bin/updater").exists()) log("no recovery program")
+                at(3 + stepShift); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered()) }; Firmware.adjust(part, k, mine).forEach { log(it) }; mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
+                at(4 + stepShift); Chip.provision(File(root, "dev/msh_tee"))
+                at(5 + stepShift); val conf = Fleet.adopt("", k, name); conf[Fleet.VERSION] = pack.offer?.version ?: pack.version; conf[Fleet.MODEL] = pack.offer?.name ?: pack.model.substringBefore(';'); val r = born(c, k, if (net && cachedZip == null) "net" else "file"); r[Record.VERSION] = conf[Fleet.VERSION]; r[Record.MODEL] = conf[Fleet.MODEL]; r[Record.PACKAGE] = pack.version; r[Record.CODES] = pack.model; r[Record.SOURCE] = pack.offer?.id ?: activeFirm.name; r[Record.SIZE] = "${pack.size}"; Record.write(part, r); val to = Store.folder(c, id); if (!part.renameTo(to)) throw IOException("$to"); Store.write(Store.confFile(c, id), conf.toString())
+            }
+        }
+    }
+
+    /** 将外部目录或 SAF 中的本地固件 zip 迁移归集到共享目录 Download/Droidmony（同存储卷秒级零拷贝，跨卷流式复制并校验）。 */
+    fun migrate(c: Context, item: LocalZip, say: Say, done: (LocalZip) -> Unit = {}): Job {
+        val j = Job(item.title, null, listOf(say(R.string.check_the_firmware), say(R.string.migrate_to_shared_step), say(R.string.finish)), listOf(5f, 90f, 5f), item.pc)
+        return go(j) {
+            at(0, item.name)
+            at(1)
+            var seen = 0L; var then = System.nanoTime(); var pace = 0.0
+            val moved = LocalPackages.migrateToShared(c, item, { stop }) { n ->
+                if (stop) throw Stopped()
+                val t = System.nanoTime()
+                if (t - then > 400_000_000L || n >= item.size) {
+                    val dt = (t - then) / 1e9
+                    if (dt > 0.05 && n >= seen) {
+                        val v = (n - seen) / dt
+                        pace = if (pace == 0.0) v else pace * .8 + v * .2
+                        seen = n; then = t
+                        val v2 = pace
+                        main.post { speed = v2.toLong(); left = if (v2 > 1 && item.size > n) ((item.size - n) / v2).toLong() else null }
+                    }
+                    on(if (item.size > 0) n.toFloat() / item.size else null, "${Meter.size(n)} / ${Meter.size(item.size)}")
+                }
+            }
+            main.post { speed = 0; left = null }
+            at(2, moved.location + "/" + moved.name)
+            log(say(R.string.saved_local_package_log, moved.location + "/" + moved.name))
+            main.post { done(moved) }
         }
     }
     private fun Job.log(t: String) { main.post { log.add(t) } }
@@ -127,20 +220,215 @@ object Installer {
             at(0, d.name); val gone = File(c.filesDir, "gone.$id." + System.currentTimeMillis()); if (!Store.folder(c, id).renameTo(gone)) throw IOException(id); Store.confFile(c, id).delete(); Store.parameters(c, id).delete(); Store.picture(c, id).delete(); Tree(c, id).forget(); wipe(gone) } }
 
     // ---- apps ----
+    private const val MAX_APP_ENTRIES = 200
+    private const val MIN_FREE_INSTALL = 512L shl 20
+    private const val MAX_PREVIEW_BYTES = 500L shl 20
+
+    /** 统一侧载包输入源抽象，供 SAF Uri 与应用私有目录本地文件共用核心安装管线。 */
+    data class PkgSource(val name: String, val open: () -> java.io.InputStream)
+
+    /** 安装前包预览结果：展示 bundleName、申请权限与签名状态；损坏文件通过 error 返回，不崩溃。 */
+    data class PkgPreview(
+        val name: String,
+        val bundle: String = "",
+        val permissions: List<String> = emptyList(),
+        val signed: Boolean = false,
+        val sizeBytes: Long = 0L,
+        val error: String? = null,
+        val entryCount: Int = 1,
+    )
+
     fun name(c: Context, u: Uri): String = try { c.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (e: Exception) { null } ?: u.lastPathSegment ?: "app.hap"
 
-    /** HAP and HSP files, or an .app package, which is a zip of them. Installed by HarmonyOS' own bundle manager. What nobody has signed, or somebody HarmonyOS does not know, is signed here before. */
-    fun hap(c: Context, id: String, files: List<Uri>, say: Say): Job {
-        val names = files.map { name(c, it) }; val dir = File(Store.root(c, id), "data/local/tmp/droidmony-" + System.currentTimeMillis().toString(36))
+    private fun uriSize(c: Context, u: Uri): Long = try { c.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L } catch (_: Exception) { -1L }
+
+    /** 容器专属外部导入目录（位于应用私有存储内，天然归属 App UID，适配 ADB run-as 与局域网导入）。 */
+    fun dropFolder(c: Context, id: String): File {
+        require(Fleet.valid(id)) { "invalid container id: $id" }
+        return File(c.filesDir, "sideload-drop/$id").apply { mkdirs() }
+    }
+
+    /** 校验文件规范路径确实位于 c.filesDir 内部，防止路径穿越越界读取。 */
+    private fun requireUnderFilesDir(c: Context, f: File): File {
+        val base = c.filesDir.canonicalFile
+        val target = f.canonicalFile
+        val prefix = base.path.trimEnd(File.separatorChar) + File.separatorChar
+        if (!target.path.startsWith(prefix)) throw IOException("file outside app storage: ${f.name}")
+        if (!target.isFile) throw IOException("not a file: ${f.name}")
+        return target
+    }
+
+    /** 读取本地文件（须位于 c.filesDir 内）的安装前预览信息；支持 .hap/.hsp 及含多个包的 .app。 */
+    fun previewFiles(c: Context, files: List<File>, say: Say): List<PkgPreview> = files.map { f ->
+        try {
+            val safe = requireUnderFilesDir(c, f)
+            inspectPkgFile(c, safe, safe.name, say)
+        } catch (e: Exception) {
+            PkgPreview(f.name, sizeBytes = if (f.isFile) f.length() else 0L, error = e.message ?: "$e")
+        }
+    }
+
+    /** 读取 SAF Uri 的安装前预览信息：流式拷贝至受限临时文件（单文件上限 500 MB），解析完成后立即清理。 */
+    fun previewUris(c: Context, uris: List<Uri>, say: Say): List<PkgPreview> {
+        val tmpRoot = File(c.cacheDir, "pkg-preview-" + System.nanoTime())
+        tmpRoot.mkdirs()
+        return try {
+            uris.mapIndexed { idx, u ->
+                val display = name(c, u)
+                val knownSize = uriSize(c, u)
+                if (knownSize > MAX_PREVIEW_BYTES) {
+                    PkgPreview(display, sizeBytes = knownSize, error = say(R.string.preview_file_too_large, Meter.size(MAX_PREVIEW_BYTES)))
+                } else {
+                    val tmp = File(tmpRoot, "$idx-" + display.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.takeLast(80).ifEmpty { "pkg.hap" })
+                    try {
+                        var copied = 0L
+                        (c.contentResolver.openInputStream(u) ?: throw IOException(display)).use { input ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(1 shl 16)
+                                while (true) {
+                                    val k = input.read(buf)
+                                    if (k < 0) break
+                                    copied += k
+                                    if (copied > MAX_PREVIEW_BYTES) throw IOException(say(R.string.preview_file_too_large, Meter.size(MAX_PREVIEW_BYTES)))
+                                    if (copied and 0x3fffffL < buf.size && free(c) < MIN_FREE_INSTALL) throw IOException(say(R.string.not_enough_space_needed, Meter.size(MIN_FREE_INSTALL)))
+                                    out.write(buf, 0, k)
+                                }
+                            }
+                        }
+                        inspectPkgFile(c, tmp, display, say)
+                    } catch (e: Exception) {
+                        PkgPreview(display, sizeBytes = knownSize.coerceAtLeast(0L), error = e.message ?: "$e")
+                    } finally {
+                        tmp.delete()
+                    }
+                }
+            }
+        } finally {
+            try { wipe(tmpRoot) } catch (_: Exception) { tmpRoot.deleteRecursively() }
+        }
+    }
+
+    private fun inspectPkgFile(c: Context, f: File, displayName: String, say: Say): PkgPreview {
+        val sz = f.length()
+        if (!displayName.endsWith(".app", true)) {
+            val about = Signer.about(f)
+            val isSigned = Signer.signed(f)
+            return PkgPreview(displayName, about.bundle, about.permissions, isSigned, sz)
+        }
+        // .app 为 ZIP 容器，流式逐个抽取 .hap/.hsp 预览并即用即删，限制最多 200 条且检查可用空间
+        val tmpDir = File(c.cacheDir, "app-preview-" + System.nanoTime())
+        tmpDir.mkdirs()
+        try {
+            val bundles = LinkedHashSet<String>()
+            val perms = LinkedHashSet<String>()
+            var allSigned = true
+            var count = 0
+            f.inputStream().buffered().use { fis ->
+                ZipInputStream(fis).use { z ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val e = z.nextEntry ?: break
+                        if (e.isDirectory || !(e.name.endsWith(".hap", true) || e.name.endsWith(".hsp", true))) continue
+                        if (++count > MAX_APP_ENTRIES) throw IOException(say(R.string.too_many_packages_in_app, MAX_APP_ENTRIES))
+                        val one = File(tmpDir, "e$count.hap")
+                        try {
+                            var entryBytes = 0L
+                            one.outputStream().use { o ->
+                                while (true) {
+                                    val k = z.read(buf)
+                                    if (k < 0) break
+                                    entryBytes += k
+                                    if (entryBytes and 0x3fffffL < buf.size && free(c) < MIN_FREE_INSTALL) throw IOException(say(R.string.not_enough_space_needed, Meter.size(MIN_FREE_INSTALL)))
+                                    o.write(buf, 0, k)
+                                }
+                            }
+                            val ab = Signer.about(one)
+                            bundles += ab.bundle
+                            perms += ab.permissions
+                            if (!Signer.signed(one)) allSigned = false
+                        } finally {
+                            one.delete()
+                        }
+                    }
+                }
+            }
+            if (count == 0) throw IOException(say(R.string.no_hap_inside))
+            return PkgPreview(displayName, bundles.joinToString(", "), perms.toList(), allSigned, sz, entryCount = count)
+        } finally {
+            try { wipe(tmpDir) } catch (_: Exception) { tmpDir.deleteRecursively() }
+        }
+    }
+
+    /** HAP and HSP files, or an .app package, which is a zip of them (SAF Uri entry). */
+    fun hap(c: Context, id: String, files: List<Uri>, say: Say, grantAcls: Boolean = true): Job {
+        val sources = files.map { u ->
+            val display = name(c, u)
+            PkgSource(display) { c.contentResolver.openInputStream(u) ?: throw IOException(display) }
+        }
+        return hapSources(c, id, sources, say, grantAcls)
+    }
+
+    /** 从应用私有存储目录（c.filesDir 内）批量安装 .hap/.hsp/.app 文件，共用统一签名与安装核心管线。 */
+    fun hapFiles(c: Context, id: String, files: List<File>, say: Say, grantAcls: Boolean = true): Job {
+        val safeFiles = files.map { requireUnderFilesDir(c, it) }
+        val sources = safeFiles.map { f -> PkgSource(f.name) { f.inputStream() } }
+        return hapSources(c, id, sources, say, grantAcls)
+    }
+
+    /** 统一侧载核心管线：流式解包（带条目数与可用空间上限保护）、按需签名（支持 ACL 开关）、bm 安装与临时目录清理。 */
+    private fun hapSources(c: Context, id: String, sources: List<PkgSource>, say: Say, grantAcls: Boolean): Job {
+        val names = sources.map { it.name }; val dir = File(Store.root(c, id), "data/local/tmp/droidmony-" + System.currentTimeMillis().toString(36))
         return go(Job(names.joinToString(), id, listOf(say(R.string.hand_over_the_files), say(R.string.check_the_signature), say(R.string.harmonyos_installs), say(R.string.tidy_up))), { if (dir.exists()) wipe(dir) }) {
-            at(0); if (!Store.running().containsKey(id)) throw IOException(say(R.string.start_harmonyos_first)); if (!dir.mkdirs()) throw IOException("$dir"); Os.chmod(dir.path, 511); var n = 0
-            fun put(i: java.io.InputStream, as_: String) { val f = File(dir, "${n++}-" + as_.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.takeLast(80)); f.outputStream().use { o -> val b = ByteArray(1 shl 16); var all = 0L; while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); all += k; if (all and 0xfffff < b.size) on(null, "${f.name}  ${Meter.size(all)}") } }; Os.chmod(f.path, 420) }
-            files.forEachIndexed { k, u -> (c.contentResolver.openInputStream(u) ?: throw IOException(names[k])).use { i ->
-                if (names[k].endsWith(".app", true)) ZipInputStream(i.buffered()).use { z -> while (true) { val e = z.nextEntry ?: break; if (!e.isDirectory && (e.name.endsWith(".hap", true) || e.name.endsWith(".hsp", true))) put(z, e.name) } } else put(i, names[k].let { if (it.endsWith(".hap", true) || it.endsWith(".hsp", true)) it else "$it.hap" }) } }
+            at(0); if (!Store.running().containsKey(id)) throw IOException(say(R.string.start_harmonyos_first)); if (!dir.mkdirs()) throw IOException("$dir"); Os.chmod(dir.path, 511); var n = 0; var totalWritten = 0L
+            fun checkSpace() { if (free(c) < MIN_FREE_INSTALL) throw IOException(say(R.string.not_enough_space_needed, Meter.size(MIN_FREE_INSTALL))) }
+            fun put(i: java.io.InputStream, as_: String) {
+                checkSpace()
+                val safeTail = as_.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.takeLast(80).ifEmpty { "pkg.hap" }
+                val f = File(dir, "${n++}-$safeTail")
+                f.outputStream().use { o ->
+                    val b = ByteArray(1 shl 16); var all = 0L
+                    while (true) {
+                        val k = i.read(b); if (k < 0) break
+                        o.write(b, 0, k); all += k; totalWritten += k
+                        if (totalWritten and 0x3fffffL < b.size) checkSpace()
+                        if (all and 0xfffffL < b.size) on(null, "${f.name}  ${Meter.size(all)}")
+                    }
+                }
+                Os.chmod(f.path, 420)
+            }
+            for (src in sources) {
+                src.open().use { i ->
+                    if (src.name.endsWith(".app", true)) {
+                        var appEntries = 0
+                        ZipInputStream(i.buffered()).use { z ->
+                            while (true) {
+                                val e = z.nextEntry ?: break
+                                if (!e.isDirectory && (e.name.endsWith(".hap", true) || e.name.endsWith(".hsp", true))) {
+                                    if (++appEntries > MAX_APP_ENTRIES) throw IOException(say(R.string.too_many_packages_in_app, MAX_APP_ENTRIES))
+                                    put(z, e.name)
+                                }
+                            }
+                        }
+                    } else {
+                        put(i, src.name.let { if (it.endsWith(".hap", true) || it.endsWith(".hsp", true)) it else "$it.hap" })
+                    }
+                }
+            }
             if (n == 0) throw IOException(say(R.string.no_hap_inside))
             val path = "/data/local/tmp/${dir.name}"; val key = keys(c); val known = Signer.trusted(security(c, id), key)
-            fun sign() { if (!known) throw IOException(say(R.string.packages_without_a_signature_need)); val all = dir.listFiles()!!.sortedBy { it.name }; val may = all.groupBy({ Signer.about(it).bundle }, { Signer.about(it).permissions }).mapValues { it.value.flatten().distinct() }
-                all.forEachIndexed { k, f -> val t = File(dir, f.name + ".new"); Signer.hap(f, t, key, may[Signer.about(f).bundle]!!) { on((k + it) / all.size, f.name) }; Os.chmod(t.path, 420); if (!t.renameTo(f)) throw IOException("$f") } }
+            fun sign() {
+                if (!known) throw IOException(say(R.string.packages_without_a_signature_need))
+                val all = dir.listFiles()!!.sortedBy { it.name }
+                val may = all.groupBy({ Signer.about(it).bundle }, { Signer.about(it).permissions }).mapValues { it.value.flatten().distinct() }
+                all.forEachIndexed { k, f ->
+                    val t = File(dir, f.name + ".new")
+                    val perms = may[Signer.about(f).bundle]!!
+                    val acls = if (grantAcls) perms else emptyList()
+                    Signer.hap(f, t, key, perms, acls) { on((k + it) / all.size, f.name) }
+                    Os.chmod(t.path, 420)
+                    if (!t.renameTo(f)) throw IOException("$f")
+                }
+            }
             fun install(): String { at(2, "bm install"); val one = dir.listFiles()!!; val a = Store.shell(c, id, "bm install -r -p " + Store.quote(if (one.size == 1) "$path/${one[0].name}" else path), 300); main.post { log.addAll(a.text.lines()) }; return a.text.ifBlank { "bm: ${a.code}" } }
             at(1); var own = dir.listFiles()!!.any { !Signer.signed(it) }; if (own) sign(); var a = install()
             // signed, but by somebody (or for some device) this HarmonyOS does not accept: the same again with the phone's own key

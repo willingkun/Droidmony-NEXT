@@ -633,4 +633,102 @@
     <string name="deleting_recovery">正在清除…</string>
     <string name="droidmony_recovery">Droidmony 恢复模式</string>
 
+    <!-- ==== Local firmware packages & migration ==== -->
+
+    <string name="download_and_save_zip">下载并保存固件包</string>
+    <string name="reusing_local_package_log">复用本地固件包：%1$s</string>
+    <string name="saved_local_package_log">固件包已保存至 %1$s</string>
+    <string name="migrate_to_shared_step">迁移至共享固件目录</string>
+    <string name="all_files_access">所有文件访问权限</string>
+    <string name="all_files_access_note">自动扫描手机中已有的鸿蒙固件 zip，并在重装或换包名后自动复用</string>
+    <string name="local_firmware_packages">本地固件安装包</string>
+    <string name="local_packages_none">暂未发现</string>
+    <string name="local_packages_summary">%1$s 个本地包 · %2$s</string>
+    <string name="auto_migrated_count">已自动迁移 %1$s 个固件包至 %2$s</string>
+    <string name="delete_local_package_title">删除本地固件包？</string>
+    <string name="delete_local_package_body">要从存储中删除 %1$s（%2$s）吗？已创建的容器不会受到影响。</string>
+    <string name="delete_local_package_failed">无法直接删除此文件，请在系统文件管理器中手动删除。</string>
+    <string name="delete_partial_title">删除未完成的下载缓存？</string>
+    <string name="delete_partial_body">要删除 %1$s（已缓存 %2$s）吗？下次下载该固件将从头开始。</string>
+    <string name="scanning_local_packages">正在自动扫描本地固件包…</string>
+    <string name="shared_cache_desc">保存在 %1$s 的固件包在卸载重装或更换 APK 包名后仍会完整保留。</string>
+    <string name="shared_cache_title">共享固件安装包库</string>
+    <string name="rescan_packages">重新扫描</string>
+    <string name="add_scan_folder">添加扫描目录</string>
+    <string name="all_files_access_banner">开启“所有文件访问权限”后，可自动查询下载/网盘目录中的鸿蒙固件 zip、支持一键迁移归集以及大文件断点续传。</string>
+    <string name="grant_all_files_access">去开启权限</string>
+    <string name="choose_zip_manually">手动选择 ZIP</string>
+    <string name="cache_and_migration_settings">缓存与自动迁移设置</string>
+    <string name="cache_and_migration_note">保留在 %1$s 中的固件包在重装或更换 APK 时会自动识别，无需重复下载 7–12 GB。</string>
+    <string name="keep_downloaded_zip">下载时保存固件包到共享目录</string>
+    <string name="keep_downloaded_zip_note">保存至 %1$s 供后续复用（支持断点续传）</string>
+    <string name="auto_migrate_external_zips">自动迁移外部发现的固件包</string>
+    <string name="auto_migrate_external_zips_note">扫描到下载/网盘目录中的鸿蒙固件 zip 时，同盘秒移归集至 %1$s</string>
+    <string name="external_packages_found_hint">发现 %1$s 个位于 %2$s 之外的固件包，可直接用来创建容器，或一键迁移至共享目录方便重装复用。</string>
+    <string name="no_local_packages_yet">暂未发现本地固件安装包</string>
+    <string name="no_local_packages_hint">开启“保存固件包”下载一次、将鸿蒙固件 zip 放入 %1$s，或手动选择已有文件即可复用。</string>
+    <string name="incomplete_downloads_title">未完成的断点续传缓存</string>
+    <string name="incomplete_downloads_note">再次创建对应固件容器时会自动从断点继续下载，也可在此删除以释放空间。</string>
+    <string name="in_shared_cache_badge">已位于共享目录（Download/Droidmony）</string>
+    <string name="external_location_badge">发现于 %1$s</string>
+    <string name="use_this_package">用于创建容器</string>
+    <string name="migrate_to_shared_btn">迁移至共享目录</string>
+    <string name="local_packages_detected_title">已自动找到 %1$s 个本地固件安装包</string>
+    <string name="use_local_package_skip_dl">直接使用本地包（免重新下载）</string>
+    <string name="view_found_local_packages">选择已找到的本地固件包</string>
+    <string name="local_packages_detected_sub">已自动找到 %1$s 个可用本地安装包</string>
+    <string name="local_match_found_title">本地已存在此固件安装包</string>
+    <string name="resume_from_cached_part">检测到已缓存 %1$s，将自动断点续传</string>
+    <string name="auto_found_packages_heading">本机自动发现（%1$s）</string>
+    <string name="migrate_selected_to_shared">将选中包迁移至 %1$s</string>
+    <string name="reusing_local_short">复用本地固件包（0 B）</string>
+    <string name="save_zip_to">保存固件包至</string>
+    <string name="package_location">安装包位置</string>
+    <string name="turn_off_keep_zip_for_space">本次不保留固件包（可节省 7–12 GB 空间）</string>
+
+    <!-- ==== External package import & sideload confirmation ==== -->
+
+    <string name="preview_file_too_large">安装包体积超过 %1$s 预览上限</string>
+    <string name="too_many_packages_in_app">此 .app 压缩包内的子包数量超过上限（%1$s 个）</string>
+    <string name="more_import_options">更多导入方式</string>
+    <string name="choose_package_files">选择安装包文件</string>
+    <string name="install_from_drop_folder">从导入目录安装</string>
+    <string name="import_from_computer_browser">从电脑浏览器导入</string>
+    <string name="confirm_install_title">确认安装外部应用</string>
+    <string name="reading_package_info">正在读取安装包信息…</string>
+    <string name="resign_identity_notice">未签名或不被系统信任的包，将由 Droidmony 使用本容器的侧载证书签名；已签名但被换签的包将替换原签名身份。</string>
+    <string name="package_signed_label">已签名</string>
+    <string name="package_unsigned_label">未签名</string>
+    <string name="package_entries_count">%1$s 个子包</string>
+    <string name="package_permissions_count">申请 %1$s 项权限</string>
+    <string name="package_no_permissions">未声明额外权限</string>
+    <string name="show_permissions">查看权限</string>
+    <string name="hide_permissions">收起</string>
+    <string name="acl_grant_mode">权限签名策略</string>
+    <string name="acl_grant_include">包含声明的受限权限（ACL）</string>
+    <string name="acl_grant_normal_only">仅普通权限</string>
+    <string name="acl_grant_caution">仅对可信来源的包授予 ACL 权限。</string>
+    <string name="install_action">安装</string>
+    <string name="drop_folder_title">从导入目录安装</string>
+    <string name="drop_folder_hint">应用私有目录：%1$s\n可配合电脑端 tools/sideload_push.py 将安装包推送到此目录。</string>
+    <string name="drop_folder_empty">该导入目录中暂无 .hap、.hsp 或 .app 文件。</string>
+    <string name="select_all">全选</string>
+    <string name="deselect_all">取消全选</string>
+    <string name="lan_import_title">从电脑浏览器导入</string>
+    <string name="lan_import_desc">请在同一 Wi-Fi 下的电脑浏览器中打开下方地址上传 .hap、.hsp 或 .app 文件。服务将在 10 分钟后或离开此窗口时自动关闭。</string>
+    <string name="lan_import_expires_in">剩余有效时间 %1$s</string>
+    <string name="lan_import_uploading">正在上传 %1$s（%2$s%%）</string>
+    <string name="lan_import_waiting">等待电脑端上传安装包…</string>
+    <string name="lan_import_copied">已复制局域网导入地址</string>
+    <string name="lan_import_stopped">服务已停止</string>
+
+    <!-- ==== Shared container downloads to phone file manager ==== -->
+
+    <string name="share_files_title">映射下载文件到手机文件管理</string>
+    <string name="share_files_path_note">自动双向同步容器下载/文档至手机 %1$s</string>
+    <string name="share_files_need_permission">开启“所有文件访问权限”后可直接映射到手机“文件管理 → 下载”；未开启时也可在系统“文件”应用侧边栏访问。</string>
+    <string name="share_files_sync_now">立即同步</string>
+    <string name="share_files_syncing">正在同步…</string>
+    <string name="share_files_synced">已同步至 %2$s（共 %1$s 个文件）</string>
+
 </resources>

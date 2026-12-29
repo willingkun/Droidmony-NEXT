@@ -23,10 +23,27 @@ import droidmony.*
 import kotlinx.coroutines.*
 
 /** How the phone stands to Droidmony; looked up anew all the time, because the user changes it in Android's settings and comes back. */
-data class Leave(val battery: Boolean, val processes: Boolean, val developer: Boolean, val switch: String?, val note: Boolean, val media: Boolean, val wifi: Boolean)
+data class Leave(val battery: Boolean, val processes: Boolean, val developer: Boolean, val switch: String?, val note: Boolean, val media: Boolean, val wifi: Boolean, val files: Boolean)
 private fun leave(c: Context): Leave { fun has(p: String) = c.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    return Leave(Limits.battery(c), Limits.processes(c), Limits.developer(c), Limits.switchName(c), if (Build.VERSION.SDK_INT >= 33) has(Manifest.permission.POST_NOTIFICATIONS) else c.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled(), has(Manifest.permission.CAMERA) && has(Manifest.permission.RECORD_AUDIO), has(Manifest.permission.ACCESS_FINE_LOCATION)) }
-@Composable fun rememberLeave(): Leave { val c = LocalContext.current; var v by remember { mutableStateOf(leave(c)) }; LaunchedEffect(Unit) { while (true) { delay(700); v = leave(c) } }; return v }
+    return Leave(Limits.battery(c), Limits.processes(c), Limits.developer(c), Limits.switchName(c), if (Build.VERSION.SDK_INT >= 33) has(Manifest.permission.POST_NOTIFICATIONS) else c.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled(), has(Manifest.permission.CAMERA) && has(Manifest.permission.RECORD_AUDIO), has(Manifest.permission.ACCESS_FINE_LOCATION), Limits.allFiles()) }
+@Composable fun rememberLeave(): Leave {
+    val c = LocalContext.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var v by remember { mutableStateOf(leave(c)) }
+    // 从系统设置页返回前台时立即刷新，前台低频轮询、退后台立即停止
+    DisposableEffect(lifecycle, c) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) v = leave(c) }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(lifecycle, c) {
+        while (true) {
+            delay(2000)
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) v = leave(c)
+        }
+    }
+    return v
+}
 
 fun askNotes(h: Home?) = if (Build.VERSION.SDK_INT >= 33) h?.ask(Manifest.permission.POST_NOTIFICATIONS) else h?.let { Limits.details(it) }
 fun askMedia(h: Home?) = h?.ask(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -61,7 +78,8 @@ fun askWifi(h: Home?) = h?.ask(Manifest.permission.ACCESS_FINE_LOCATION, Manifes
         "allow" -> Question(R.drawable.ic_notifications, t(R.string.what_droidmony_may_use), t(R.string.all_of_it_can_be)) { Group {
             tap(R.drawable.ic_notifications, l.t(R.string.notifications), l.t(R.string.progress_of_a_download_and), end = { Mark(v.note) }) { askNotes(home) }
             tap(R.drawable.ic_camera, l.t(R.string.camera_and_microphone), l.t(R.string.for_the_apps_inside_harmonyos), end = { Mark(v.media) }) { askMedia(home) }
-            tap(R.drawable.ic_wifi, l.t(R.string.location), l.t(R.string.only_for_the_name_of), end = { Mark(v.wifi) }) { askWifi(home) } } }
+            tap(R.drawable.ic_wifi, l.t(R.string.location), l.t(R.string.only_for_the_name_of), end = { Mark(v.wifi) }) { askWifi(home) }
+            tap(R.drawable.ic_folder, l.t(R.string.all_files_access), l.t(R.string.all_files_access_note), end = { Mark(v.files) }) { Limits.openAllFiles(c) } } }
         "swipe" -> PracticePage(practice, tried, way) { Store.app(c, Settings.MENU, it); way = it; tried = false }
         else -> { val all = v.battery && v.processes; Question(if (all) R.drawable.ic_check_circle else R.drawable.ic_warning, if (all) t(R.string.all_is_ready) else t(R.string.a_limit_is_still_on), if (all) t(R.string.next_comes_a_container_one) else t(R.string.android_can_stop_harmonyos_while)) { Group {
             tap(R.drawable.ic_battery_full, l.t(R.string.battery_limit), if (v.battery) l.t(R.string.no_limit) else l.t(R.string.limited), end = { State(v.battery) }) { step = steps.indexOf("battery") }

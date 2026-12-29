@@ -23,6 +23,16 @@ class Monitor(private val c: Context, private val id: String, private val frames
     @Volatile private var done = false; private var asked = 0L; @Volatile private var over = false
 
     private val known = HashMap<String, String>()
+    private val trackedPids = ArrayList<Int>()
+    private var scanAt = 0L; private var sysAt = 0L; private var cachedAvail = 0L; private var cachedHeat = 0f; private var cachedWatts = -1f
+    private var hintAt = 0L; private var rsPid = -1; private var compPid = -1
+    private val ioBuf = ByteArray(512)
+    private fun readHead(path: String): String = try {
+        java.io.FileInputStream(path).use { input ->
+            val n = input.read(ioBuf)
+            if (n <= 0) "" else String(ioBuf, 0, n, Charsets.ISO_8859_1)
+        }
+    } catch (_: IOException) { "" }
     private var ticks = emptyMap<Int, Long>(); private var ticksAt = 0L; private var memory = 0L; private var memoryAt = 0L; private var last = Meter.Sample(); private var drawn = 0L; private var drawnAt = 0L; private var rx = 0L; private var tx = 0L; private var netAt = 0L; private var said = ""; private var slept = false
 
     private val power = Meter.Power(); private var chip = 0f; private var chipAt = 0L
@@ -74,13 +84,33 @@ class Monitor(private val c: Context, private val id: String, private val frames
     private fun round() {
         val now = SystemClock.elapsedRealtime(); val seen = overlay || now0() - File(run, "watch").lastModified() < 5000
         val pids = ArrayList<Int>(); var stage = phase; val starting = stage == Stage.INIT && !done; val names = ArrayList<String>()
-        if (seen || starting) { val there = (File("/proc").list() ?: emptyArray()).filter { it[0].isDigit() }; if (starting) known.clear() else known.keys.retainAll(there.toHashSet()) // while it starts, programs still change into others; afterwards each is looked at once
-            for (p in there) { val w = known.getOrPut(p) { Store.read(File("/proc/$p/cmdline")).let { if (it.startsWith("msh\u0000")) it.split('\u0000').getOrNull(2)?.substringAfterLast('/') ?: "" else NONE } }; if (w == NONE) continue; pids += p.toInt(); if (starting && w.isNotEmpty()) names += w } }
+        if (seen || starting) {
+            // 就绪后每 4 秒才全量扫描一次 /proc 目录发现新进程，其余轮次直接复用 trackedPids 降低目录遍历与 GC 开销
+            if (starting || now - scanAt >= 4000 || trackedPids.isEmpty()) {
+                scanAt = now
+                val there = (File("/proc").list() ?: emptyArray()).filter { it.isNotEmpty() && it[0].isDigit() }
+                if (starting) known.clear() else known.keys.retainAll(there.toHashSet())
+                trackedPids.clear()
+                for (p in there) {
+                    val w = known.getOrPut(p) {
+                        readHead("/proc/$p/cmdline").let {
+                            if (it.startsWith("msh\u0000")) it.split('\u0000').getOrNull(2)?.substringAfterLast('/') ?: "" else NONE
+                        }
+                    }
+                    if (w == NONE) continue
+                    val pid = p.toInt()
+                    trackedPids += pid
+                    if (starting && w.isNotEmpty()) names += w
+                }
+            }
+            pids.addAll(trackedPids)
+        }
         if (stage == Stage.INIT) { // phase INIT stands for "HarmonyOS has been started": how far it is, its programs tell
             stage = if (recovery()) Stage.RECOVERY else Stage.of(names, frames() > 0, done)
             if (!done && frames() > 0 && now - asked > 2500) { asked = now; Thread { if (Store.shell(c, id, "param get bootevent.boot.completed", 5).text.trim() == "true") done = true }.start() }
         }
         Main.unseen(stage.busy); took.putIfAbsent(stage, now - since); if (stage.busy) fault(); val load = if (stage.busy) load() else null; if (!over) Running.tell(c, stage, load)
+        if ((stage == Stage.READY || stage == Stage.PICTURE) && now - hintAt >= 6000) { hintAt = now; updateAdpfThreads() }
         if (seen) measure(now, pids)
         val sleeps = Main.asleep() != 0; if (sleeps && !slept) Main.now?.keep(true); slept = sleeps
         val s = droidmony.State(stage, since, took.toMap(), last, sleeps, load); val t = s.toString()
@@ -88,17 +118,60 @@ class Monitor(private val c: Context, private val id: String, private val frames
         if (overlay) show(s)
     }
     private fun now0() = System.currentTimeMillis()
+    /** 发现同 UID 容器内核心渲染线程（render_service / RSUniRenderThread / CompThread_0 / composer_host）提交给 Android ADPF 提频会话。 */
+    private fun updateAdpfThreads() {
+        try {
+            if (rsPid <= 0 || !readHead("/proc/$rsPid/cmdline").contains("render_service")) {
+                rsPid = -1; compPid = -1
+                for (p in File("/proc").list() ?: emptyArray()) {
+                    if (p.isEmpty() || !p[0].isDigit()) continue
+                    val cmd = readHead("/proc/$p/cmdline")
+                    if (!cmd.startsWith("msh\u0000")) continue
+                    if (rsPid < 0 && cmd.contains("/render_service")) rsPid = p.toInt()
+                    else if (compPid < 0 && cmd.contains("composer_host")) compPid = p.toInt()
+                    if (rsPid > 0 && compPid > 0) break
+                }
+            }
+            val tids = ArrayList<Int>(10)
+            if (rsPid > 0) {
+                tids += rsPid
+                for (t in File("/proc/$rsPid/task").list() ?: emptyArray()) {
+                    val tid = t.toIntOrNull() ?: continue
+                    if (tid == rsPid) continue
+                    val nm = readHead("/proc/$rsPid/task/$t/comm").trim()
+                    if (nm.startsWith("RSUniRender") || nm.startsWith("CompThread") || nm.startsWith("RSHardware") || nm.startsWith("VSyncGen")) {
+                        tids += tid
+                        if (tids.size >= 8) break
+                    }
+                }
+            }
+            if (compPid > 0 && tids.size < 10) tids += compPid
+            if (tids.isNotEmpty()) Main.hintThreads(tids.toIntArray())
+        } catch (_: Exception) {
+        }
+    }
     private companion object { const val NONE = "-" }
 
     private fun measure(now: Long, pids: List<Int>) {
         val f = frames(); val fps = if (drawnAt == 0L || f < drawn || now - drawnAt > 5000) 0f else (f - drawn) * 1000f / (now - drawnAt).coerceAtLeast(1); drawn = f; drawnAt = now
-        val was = ticks; val wasAt = ticksAt; ticks = pids.associateWith { Meter.ticks(Store.read(File("/proc/$it/stat"))) } + (android.os.Process.myPid() to Meter.ticks(Store.read(File("/proc/self/stat")))); ticksAt = now
+        val was = ticks; val wasAt = ticksAt
+        val curTicks = HashMap<Int, Long>(pids.size + 1)
+        for (it in pids) { val t = readHead("/proc/$it/stat"); if (t.isNotEmpty()) curTicks[it] = Meter.ticks(t) }
+        curTicks[android.os.Process.myPid()] = Meter.ticks(readHead("/proc/self/stat"))
+        ticks = curTicks; ticksAt = now
         val cpu = if (wasAt == 0L || now - wasAt > 5000) 0f else Meter.load(was, ticks, now - wasAt, Runtime.getRuntime().availableProcessors())
         if (now - memoryAt > 5000) { memoryAt = now; memory = pids.sumOf { Meter.own(Store.read(File("/proc/$it/status"))) } }
-        val m = android.app.ActivityManager.MemoryInfo(); c.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(m)
-        val b = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)); val ua = c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW); val mv = b?.getIntExtra("voltage", 0) ?: 0
-        val watts = power.watts(ua, mv, (b?.getIntExtra("plugged", 0) ?: 0) != 0); if (now - chipAt > 1900) { chipAt = now; chip = Meter.chip(sensors.map { (k, f) -> k to (Store.read(f).trim().toLongOrNull() ?: 0) }) }
+        if (now - sysAt >= 2000) {
+            sysAt = now
+            val m = android.app.ActivityManager.MemoryInfo(); c.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(m); cachedAvail = m.availMem
+            val b = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            val ua = c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            val mv = b?.getIntExtra("voltage", 0) ?: 0
+            cachedWatts = power.watts(ua, mv, (b?.getIntExtra("plugged", 0) ?: 0) != 0)
+            cachedHeat = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
+            chip = Meter.chip(sensors.map { (k, file) -> k to (readHead(file.path).trim().toLongOrNull() ?: 0) })
+        }
         val me = android.os.Process.myUid(); val r = android.net.TrafficStats.getUidRxBytes(me); val t = android.net.TrafficStats.getUidTxBytes(me); val dt = (now - netAt).coerceAtLeast(1); val first = netAt == 0L || dt > 5000
-        last = Meter.Sample(fps, cpu, memory, m.availMem, pids.size, (b?.getIntExtra("temperature", 0) ?: 0) / 10f, watts, if (first) 0 else (r - rx) * 1000 / dt, if (first) 0 else (t - tx) * 1000 / dt, chip); rx = r; tx = t; netAt = now
+        last = Meter.Sample(fps, cpu, memory, cachedAvail, pids.size, cachedHeat, cachedWatts, if (first) 0 else (r - rx) * 1000 / dt, if (first) 0 else (t - tx) * 1000 / dt, chip); rx = r; tx = t; netAt = now
     }
 }

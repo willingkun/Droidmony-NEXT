@@ -633,4 +633,102 @@
     <string name="deleting_recovery">消去しています…</string>
     <string name="droidmony_recovery">Droidmony リカバリー</string>
 
+    <!-- ==== Local firmware packages & migration ==== -->
+
+    <string name="download_and_save_zip">パッケージをダウンロードして保存</string>
+    <string name="reusing_local_package_log">ローカルパッケージを再利用: %1$s</string>
+    <string name="saved_local_package_log">パッケージを %1$s に保存しました</string>
+    <string name="migrate_to_shared_step">共有フォルダへ移行</string>
+    <string name="all_files_access">すべてのファイルへのアクセス</string>
+    <string name="all_files_access_note">端末内のHarmonyOS zipを自動検出し、再インストール時も再利用します</string>
+    <string name="local_firmware_packages">ローカルファームウェア</string>
+    <string name="local_packages_none">見つかりません</string>
+    <string name="local_packages_summary">%1$s 件 · %2$s</string>
+    <string name="auto_migrated_count">%1$s 件を %2$s へ自動移行しました</string>
+    <string name="delete_local_package_title">ファームウェアを削除しますか？</string>
+    <string name="delete_local_package_body">%1$s（%2$s）を削除しますか？作成済みのコンテナには影響しません。</string>
+    <string name="delete_local_package_failed">削除できませんでした。ファイル管理アプリから削除してください。</string>
+    <string name="delete_partial_title">未完了のダウンロードを削除しますか？</string>
+    <string name="delete_partial_body">%1$s（取得済み %2$s）を削除しますか？次回は最初からダウンロードされます。</string>
+    <string name="scanning_local_packages">ローカルファームウェアを検索中…</string>
+    <string name="shared_cache_desc">%1$s に保存したパッケージは、APKの再インストールやパッケージ名変更後も残ります。</string>
+    <string name="shared_cache_title">共有ファームウェア保存先</string>
+    <string name="rescan_packages">再検索</string>
+    <string name="add_scan_folder">フォルダを追加</string>
+    <string name="all_files_access_banner">すべてのファイルへのアクセスを許可すると、ダウンロードやクラウドフォルダ内のHarmonyOS zipを自動検出し、移行や再開ダウンロードに対応します。</string>
+    <string name="grant_all_files_access">アクセスを許可</string>
+    <string name="choose_zip_manually">zipを選択</string>
+    <string name="cache_and_migration_settings">キャッシュと自動移行</string>
+    <string name="cache_and_migration_note">%1$s に残したパッケージは新規インストール時に自動認識され、7〜12 GB の再ダウンロードを防ぎます。</string>
+    <string name="keep_downloaded_zip">ダウンロードしたzipを共有フォルダに保存</string>
+    <string name="keep_downloaded_zip_note">%1$s に保存して再利用（中断時の再開に対応）</string>
+    <string name="auto_migrate_external_zips">外部パッケージを自動移行</string>
+    <string name="auto_migrate_external_zips_note">ダウンロードフォルダ等で見つかったHarmonyOS zipを自動的に %1$s へ移動</string>
+    <string name="external_packages_found_hint">%2$s の外で %1$s 件のパッケージが見つかりました。そのまま使うか、共有フォルダへ移行できます。</string>
+    <string name="no_local_packages_yet">ローカルパッケージはまだありません</string>
+    <string name="no_local_packages_hint">保存を有効にして一度ダウンロードするか、HarmonyOSのzipを %1$s に置くか、手動でファイルを選択してください。</string>
+    <string name="incomplete_downloads_title">未完了のダウンロード</string>
+    <string name="incomplete_downloads_note">同じファームウェアでコンテナを作成すると続きから再開します。空き容量を増やす場合は削除できます。</string>
+    <string name="in_shared_cache_badge">共有フォルダ（Download/Droidmony）</string>
+    <string name="external_location_badge">%1$s で検出</string>
+    <string name="use_this_package">コンテナを作成</string>
+    <string name="migrate_to_shared_btn">共有フォルダへ移行</string>
+    <string name="local_packages_detected_title">ローカルで %1$s 件のパッケージを検出</string>
+    <string name="use_local_package_skip_dl">ローカルパッケージを使用（再ダウンロード不要）</string>
+    <string name="view_found_local_packages">見つかったパッケージから選択</string>
+    <string name="local_packages_detected_sub">すぐに使えるローカルパッケージが %1$s 件あります</string>
+    <string name="local_match_found_title">このファームウェアは端末内にあります</string>
+    <string name="resume_from_cached_part">%1$s 取得済み — 続きから再開します</string>
+    <string name="auto_found_packages_heading">端末内で自動検出（%1$s）</string>
+    <string name="migrate_selected_to_shared">選択中を %1$s へ移行</string>
+    <string name="reusing_local_short">ローカルを再利用（0 B）</string>
+    <string name="save_zip_to">保存先</string>
+    <string name="package_location">パッケージの場所</string>
+    <string name="turn_off_keep_zip_for_space">今回はzipを保存しない（7〜12 GB 節約）</string>
+
+    <!-- ==== External package import & sideload confirmation ==== -->
+
+    <string name="preview_file_too_large">パッケージサイズがプレビュー上限（%1$s）を超えています</string>
+    <string name="too_many_packages_in_app">この .app アーカイブ内のパッケージ数が上限（%1$s 件）を超えています</string>
+    <string name="more_import_options">その他のインポート方法</string>
+    <string name="choose_package_files">パッケージファイルを選択</string>
+    <string name="install_from_drop_folder">インポートフォルダからインストール</string>
+    <string name="import_from_computer_browser">PCブラウザからインポート</string>
+    <string name="confirm_install_title">インストールの確認</string>
+    <string name="reading_package_info">パッケージ情報を読み込んでいます…</string>
+    <string name="resign_identity_notice">未署名またはシステムが信頼しないパッケージは、このコンテナのサイドロード証明書で署名されます。再署名すると元の署名IDは置き換わります。</string>
+    <string name="package_signed_label">署名済み</string>
+    <string name="package_unsigned_label">未署名</string>
+    <string name="package_entries_count">%1$s 件のパッケージ</string>
+    <string name="package_permissions_count">%1$s 件の権限を要求</string>
+    <string name="package_no_permissions">追加の権限要求なし</string>
+    <string name="show_permissions">権限を表示</string>
+    <string name="hide_permissions">隠す</string>
+    <string name="acl_grant_mode">権限の署名モード</string>
+    <string name="acl_grant_include">宣言された制限権限（ACL）を含める</string>
+    <string name="acl_grant_normal_only">通常権限のみ</string>
+    <string name="acl_grant_caution">信頼できる提供元のパッケージにのみ ACL 権限を付与してください。</string>
+    <string name="install_action">インストール</string>
+    <string name="drop_folder_title">インポートフォルダからインストール</string>
+    <string name="drop_folder_hint">アプリ専用フォルダ: %1$s\nPC から tools/sideload_push.py でパッケージを転送できます。</string>
+    <string name="drop_folder_empty">このフォルダにはまだ .hap / .hsp / .app ファイルがありません。</string>
+    <string name="select_all">すべて選択</string>
+    <string name="deselect_all">選択解除</string>
+    <string name="lan_import_title">PCブラウザからインポート</string>
+    <string name="lan_import_desc">同じ Wi-Fi 上のPCブラウザで下のアドレスを開き、.hap / .hsp / .app をアップロードしてください。10分後または画面を閉じると自動停止します。</string>
+    <string name="lan_import_expires_in">自動停止まで %1$s</string>
+    <string name="lan_import_uploading">%1$s をアップロード中（%2$s%%）</string>
+    <string name="lan_import_waiting">アップロードされたファイルを待機中…</string>
+    <string name="lan_import_copied">インポートURLをコピーしました</string>
+    <string name="lan_import_stopped">サーバーは停止しました</string>
+
+    <!-- ==== Shared container downloads to phone file manager ==== -->
+
+    <string name="share_files_title">ダウンロードを端末のファイル管理へ共有</string>
+    <string name="share_files_path_note">コンテナのダウンロード/書類を端末の %1$s へ自動双方向同期します</string>
+    <string name="share_files_need_permission">「すべてのファイルへのアクセス」を許可すると端末の「ファイル管理 → Download」に直接表示されます。未許可でもシステム「ファイル」アプリのサイドバーから閲覧できます。</string>
+    <string name="share_files_sync_now">今すぐ同期</string>
+    <string name="share_files_syncing">同期中…</string>
+    <string name="share_files_synced">%2$s に同期しました（計 %1$s 件）</string>
+
 </resources>

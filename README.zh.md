@@ -26,7 +26,9 @@ Droidmony-NEXT（基于 [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony
 - **GPU渲染。** 画面、玻璃效果和WebGL都由手机的GPU绘制，并支持120 Hz屏幕。
 - **声音和相机。** HarmonyOS可以使用Android的扬声器、麦克风和相机。
 - **与Android同步。** 网络、SIM卡状态、电量、时间和时区会随Android变化。
-- **安装`.hap`。** 未签名的包也可以安装，Droidmony会在手机上为它签名。
+- **免 AppGallery 全能侧载 `.hap`。** 支持本地多选、导入目录批量直推（`tools/sideload_push.py`）与局域网浏览器隔空上传，自动签名并提供安装前权限预览与 ACL 开关。
+- **文件直通手机「文件管理」。** 容器内下载和文档实时双向映射到手机 `Download/HarmonyOS/` 目录，并内置系统级 `DocumentsProvider` 兜底访问。
+- **本地固件包自动发现与迁移。** 自动查询并复用本地 7–12 GB 鸿蒙固件 zip，支持断点续传，重装或升级无需重复下载。
 - **编辑系统。** 可以更改型号和序列号，打开root Shell、日志以及HUAWEI原装的恢复模式。
 - **三指菜单。** 从屏幕顶部向下滑动，可以打开电脑布局的键盘、性能显示和电源菜单。也可以改用屏幕上的按钮打开。
 
@@ -57,7 +59,7 @@ HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android�
 
 ## 开始使用
 
-1. 从[发布页面](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/releases/latest)下载APK并安装，也可以[自行构建](docs/building.zh.md)。
+1. 从[发布页面](https://github.com/willingkun/Droidmony-NEXT/releases/latest)下载APK并安装，也可以[自行构建](docs/building.zh.md)。
 2. 打开Droidmony，在初次设置中解除电池和进程数的限制。HarmonyOS会使用100多个进程。
 3. 创建容器。应用会从HUAWEI的服务器下载固件（7 GB，桌面版为12 GB），也可以使用已有的更新包。
 4. 启动容器，完成初始设置。
@@ -66,7 +68,7 @@ HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android�
 
 ## 参与项目
 
-问题、建议和机型测试结果请提交到[issue](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues/new/choose)，使用上的疑问请发到[Discussions](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions)。提交Pull Request的方法见[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
+问题、建议和机型测试结果请提交到[issue](https://github.com/willingkun/Droidmony-NEXT/issues/new/choose)，使用上的疑问请发到[Discussions](https://github.com/willingkun/Droidmony-NEXT/discussions)。提交Pull Request的方法见[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
 
 ## 权利声明
 

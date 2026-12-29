@@ -13,13 +13,14 @@ import java.util.zip.Inflater
 class Offer(val id: String, val name: String, val version: String, val kind: String, val model: String, val url: String, val size: Long)
 
 /** Where a package comes from: a file, or a server. Both can be read from any place. */
-interface Source { val size: Long; fun open(at: Long): InputStream }
+interface Source : Closeable { val size: Long; fun open(at: Long): InputStream; override fun close() {} }
 
-class FileSource(private val channel: FileChannel) : Source {
+class FileSource(private val channel: FileChannel, private val closer: Closeable? = null) : Source {
     override val size = channel.size()
     override fun open(at: Long) = object : InputStream() { var p = at
         override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 255 }
         override fun read(b: ByteArray, o: Int, n: Int): Int { if (n == 0) return 0; val k = channel.read(ByteBuffer.wrap(b, o, n), p); if (k > 0) p += k; return k } }
+    override fun close() { try { closer?.close() ?: channel.close() } catch (_: IOException) {} }
 }
 
 /**
@@ -28,6 +29,8 @@ class FileSource(private val channel: FileChannel) : Source {
  */
 class NetSource(address: String, private val stop: () -> Boolean = { false }, private val waiting: (Boolean) -> Unit = {}, private val patience: Long = 300_000, private val lines: Int = LINES, private val dial: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) : Source {
     private val url = URL(clean(address)); @Volatile private var tag = ""
+    /** 服务端返回的 ETag，用于本地 .part 断点续传一致性校验。 */
+    val etag: String get() = tag
     override val size: Long
     init { val c = connect(0, 0); try { val r = c.getHeaderField("Content-Range") ?: throw IOException("the server does not send parts of a file"); size = r.substringAfterLast('/').toLongOrNull() ?: throw IOException(r); tag = c.getHeaderField("ETag") ?: "" } finally { c.disconnect() } }
     private fun connect(from: Long, to: Long): HttpURLConnection { val c = dial(url); c.connectTimeout = 15000; c.readTimeout = 20000; c.instanceFollowRedirects = false; c.setRequestProperty("Range", "bytes=$from-$to"); c.setRequestProperty("Accept-Encoding", "identity")
@@ -83,6 +86,119 @@ object Firmware {
     )
     /** Room it takes while it is made, and afterwards: measured with the two above (GB as Android counts). */
     fun room(kind: String): Pair<Long, Long> = if (kind == "pc") 21_500_000_000 to 12_500_000_000 else 13_000_000_000 to 11_500_000_000
+    /** 本地固件扫描的最小文件体积阈值（512 MB），用于快速跳过普通小压缩包。 */
+    const val MIN_PACKAGE_BYTES = 512L shl 20
+
+    /** 生成共享固件目录中的标准文件名，便于跨版本/换包名自动识别复用。 */
+    fun cacheName(url: String? = null, offer: Offer? = null, pack: Pack? = null, fallback: String = "update_full_base.zip"): String {
+        fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_', '.')
+        if (offer != null) return "Droidmony_${safe(offer.id)}_update_full_base.zip"
+        if (pack != null) {
+            pack.offer?.let { return "Droidmony_${safe(it.id)}_update_full_base.zip" }
+            val m = safe(pack.model.substringBefore(';')).ifEmpty { "HarmonyOS" }
+            val v = safe(pack.version).ifEmpty { "pkg" }
+            return "Droidmony_${m}_${v}.zip"
+        }
+        if (!url.isNullOrBlank()) {
+            val h = MessageDigest.getInstance("SHA-256").digest(url.trim().toByteArray()).take(4).joinToString("") { "%02x".format(it) }
+            val base = safe(url.substringAfterLast('/').substringBefore('?')).let { if (it.endsWith(".zip", true)) it else "update_full_base.zip" }.takeLast(48)
+            return "Droidmony_${h}_$base"
+        }
+        val clean = safe(fallback).ifEmpty { "update_full_base.zip" }
+        return if (clean.endsWith(".zip", true)) clean else "$clean.zip"
+    }
+
+    /**
+     * 将远端固件完整下载到本地文件 target（先写入 .part 并记录 .meta，支持断点续传与 ETag 校验），
+     * 下载完成后执行 ZIP 尾部与 update.bin 结构校验并原子就位。若中途停止则保留 .part 供下次续传。
+     */
+    fun download(s: Source, target: File, url: String = "", etag: String = "", stop: () -> Boolean = { false }, progress: (Long) -> Unit = {}): Pack {
+        target.parentFile?.mkdirs()
+        if (target.isFile && target.length() == s.size) {
+            try {
+                val existing = RandomAccessFile(target, "r").use { look(FileSource(it.channel)) }
+                progress(s.size); return existing
+            } catch (_: IOException) { /* 既有文件损坏则重新下载覆盖 */ }
+        }
+        val part = File(target.parentFile, target.name + ".part")
+        val meta = File(target.parentFile, target.name + ".meta")
+        var offset = 0L
+        if (part.isFile && meta.isFile) {
+            val m = try { Settings(meta.readText()) } catch (_: IOException) { Settings() }
+            val sameSize = m["size"].toLongOrNull() == s.size
+            val sameUrl = url.isEmpty() || m["url"] == url
+            val sameTag = etag.isEmpty() || m["etag"].isEmpty() || m["etag"] == etag
+            val have = part.length()
+            if (sameSize && sameUrl && sameTag && have in 1L..s.size) offset = have
+        }
+        if (offset < s.size) {
+            val m = Settings().apply { this["url"] = url; this["size"] = "${s.size}"; if (etag.isNotEmpty()) this["etag"] = etag }
+            try { meta.writeText(m.toString()) } catch (_: IOException) {}
+            RandomAccessFile(part, "rw").use { out ->
+                out.setLength(offset); out.seek(offset)
+                if (offset > 0) progress(offset)
+                val buf = ByteArray(1 shl 18)
+                var written = offset
+                s.open(offset).use { input ->
+                    while (written < s.size) {
+                        if (stop()) throw InterruptedIOException("stopped")
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), s.size - written).toInt())
+                        if (n < 0) throw EOFException("the package is cut off")
+                        out.write(buf, 0, n); written += n; progress(written)
+                    }
+                }
+                out.fd.sync()
+            }
+        } else {
+            progress(s.size)
+        }
+        val pack = try {
+            RandomAccessFile(part, "r").use { look(FileSource(it.channel)) }
+        } catch (e: IOException) {
+            part.delete(); meta.delete(); throw e
+        }
+        moveAtomically(part, target); meta.delete()
+        return pack
+    }
+
+    /** 将任意 Source（例如 SAF Uri 或跨卷文件）安全复制到目标缓存文件，校验通过后原子就位；中断时清理临时文件。 */
+    fun copyTo(src: Source, target: File, stop: () -> Boolean = { false }, progress: (Long) -> Unit = {}): Pack {
+        target.parentFile?.mkdirs()
+        val part = File(target.parentFile, target.name + ".copy." + System.nanoTime())
+        try {
+            RandomAccessFile(part, "rw").use { out ->
+                val buf = ByteArray(1 shl 18)
+                var written = 0L
+                src.open(0).use { input ->
+                    while (written < src.size) {
+                        if (stop()) throw InterruptedIOException("stopped")
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), src.size - written).toInt())
+                        if (n < 0) throw EOFException("the package is cut off")
+                        out.write(buf, 0, n); written += n; progress(written)
+                    }
+                }
+                out.fd.sync()
+            }
+            val pack = RandomAccessFile(part, "r").use { look(FileSource(it.channel)) }
+            moveAtomically(part, target)
+            return pack
+        } catch (e: Throwable) {
+            part.delete(); throw e
+        }
+    }
+
+    private fun moveAtomically(from: File, to: File) {
+        try {
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: IOException) {
+            try {
+                java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: IOException) {
+                if (to.exists()) to.delete()
+                if (!from.renameTo(to)) throw IOException("cannot move ${from.name} to ${to.name}")
+            }
+        }
+    }
 
     private fun InputStream.full(n: Int): ByteArray { val b = ByteArray(n); var k = 0; while (k < n) { val r = read(b, k, n - k); if (r < 0) throw EOFException("the package is cut off"); k += r }; return b }
     private fun le(b: ByteArray) = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)

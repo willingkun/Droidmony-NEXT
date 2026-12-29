@@ -4,5 +4,6 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(set=5,binding=0) uniform sampler2D src; layout(set=5,binding=1,rgba16f) uniform writeonly image2D dst;
 layout(push_constant) uniform P { vec4 from; ivec2 size; ivec2 taps; vec2 sigma; vec2 look; vec4 mask; ivec2 at; int flip; } p;
 void main(){ ivec2 o=ivec2(gl_GlobalInvocationID.xy); if(any(greaterThanEqual(o,p.size)))return; vec2 c=vec2(o)+.5,px=1/vec2(textureSize(src,0)); float k=-.5/(p.sigma.x*p.sigma.x),n=1,m=float(p.size.x)-.5; vec4 s=textureLod(src,c*px,0);
- for(int i=1;i<=p.taps.x;i+=2){ float a=exp(k*float(i*i)),b=exp(k*float((i+1)*(i+1))),w=a+b,d=float(i)+b/w; s+=w*(textureLod(src,vec2(min(c.x+d,m),c.y)*px,0)+textureLod(src,vec2(max(c.x-d,.5),c.y)*px,0)); n+=2*w; }
+ float e1=exp(k),e2=e1*e1,g=1.0,stepw=e1;
+ for(int i=1;i<=p.taps.x;i+=2){ float a=g*stepw; stepw*=e2; float b=a*stepw; stepw*=e2; g=b; float w=a+b; if(w<1e-5)break; float d=float(i)+b/w; s+=w*(textureLod(src,vec2(min(c.x+d,m),c.y)*px,0)+textureLod(src,vec2(max(c.x-d,.5),c.y)*px,0)); n+=2*w; }
  imageStore(dst,o,s/n); }

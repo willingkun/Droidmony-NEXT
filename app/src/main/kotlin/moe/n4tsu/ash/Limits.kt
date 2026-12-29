@@ -17,8 +17,15 @@ object Limits {
     @Suppress("PrivateApi") private val get = try { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java) } catch (_: Exception) { null }
     private fun property(n: String) = try { get?.invoke(null, n) as? String ?: "" } catch (_: Exception) { "" }
     fun developer(c: Context) = Settings.Global.getInt(c.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0
-    /** What the switch is called on this phone, in its language; null: this phone's settings have none (Android 12 and 13, and some makers'). */
-    fun switchName(c: Context): String? = try { val r = c.createPackageContext("com.android.settings", 0).resources; r.getIdentifier("disable_phantom_process_monitor_title", "string", "com.android.settings").let { if (it != 0) r.getString(it) else null } } catch (_: Exception) { null }
+    @Volatile private var cachedSwitchLocale: String? = null
+    @Volatile private var cachedSwitchName: String? = null
+    /** What the switch is called on this phone, in its language; null: this phone's settings have none (Android 12 and 13, and some makers'). 按 Locale 缓存，避免高频跨包加载 com.android.settings 资源。 */
+    fun switchName(c: Context): String? {
+        val loc = c.resources.configuration.locales.toLanguageTags()
+        if (loc == cachedSwitchLocale) return cachedSwitchName
+        val v = try { val r = c.createPackageContext("com.android.settings", 0).resources; r.getIdentifier("disable_phantom_process_monitor_title", "string", "com.android.settings").let { if (it != 0) r.getString(it) else null } } catch (_: Exception) { null }
+        cachedSwitchName = v; cachedSwitchLocale = loc; return v
+    }
     /** For a phone without the switch, from a computer: the switch's value, and the number itself for Android 12, kept from being set back. */
     const val ADB = "adb shell \"settings put global $WATCH false; device_config set_sync_disabled_for_tests persistent; device_config put activity_manager max_phantom_processes 2147483647\""
 
@@ -35,6 +42,9 @@ object Limits {
     fun openDeveloper(c: Context) = open(c, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).at("disable_phantom_process_monitor"), Intent(Settings.ACTION_SETTINGS))
     /** Where the build number is, which opens the developer options when tapped seven times. */
     fun openAbout(c: Context) = open(c, Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).at("build_number"), Intent(Settings.ACTION_SETTINGS))
+    /** 是否已授予所有文件访问权限（用于跨重装自动扫描与迁移本地固件 zip）。 */
+    fun allFiles(): Boolean = Environment.isExternalStorageManager()
+    fun openAllFiles(c: Context) = open(c, Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, me(c)), Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me(c)))
 
     val samsung = Build.MANUFACTURER.equals("samsung", true); val xiaomi = Build.MANUFACTURER.equals("xiaomi", true)
     /** Some makers keep a list of their own beside Android's. Samsung documents its action (2: apps that never sleep); Xiaomi's is the page for apps that may start by themselves. */

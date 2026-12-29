@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
@@ -16,6 +16,8 @@
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
   <!-- the two limits that would stop HarmonyOS (Limits.kt) -->
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <!-- 可选权限：用于自动扫描手机本地已下载的鸿蒙固件 zip 并归集/缓存至共享目录 Download/Droidmony，换装或重装 APK 无需重新下载 -->
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>
   <queries>
     <package android:name="com.android.settings"/>
     <package android:name="com.samsung.android.lool"/>
@@ -34,5 +36,9 @@
     <!-- HarmonyOS goes on while another app is in front -->
     <service android:name=".Running" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Runs the operating system of a container the user has started"/></service>
     <service android:name=".Work" android:process=":home" android:exported="false" android:foregroundServiceType="dataSync"/>
+    <!-- 标准 Android DocumentsProvider：免所有文件访问权限也可在系统「文件」应用中直接浏览容器下载/文档目录 -->
+    <provider android:name=".ContainerDocumentsProvider" android:authorities="${applicationId}.documents" android:grantUriPermissions="true" android:exported="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+      <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER"/></intent-filter>
+    </provider>
   </application>
 </manifest>

@@ -4,11 +4,12 @@
 #include "arena.h"
 i64 fwait(u32*w,u32 v,i64 ns){ u64 ts[2]={(u64)ns/1000000000,(u64)ns%1000000000}; return sc(N_futex,(u64)w,0,v,ns<0?0:(u64)ts); }
 void fwake(u32*w,int n){ sc(N_futex,(u64)w,1,n); }
-void lock(Lock&l){ static_assert(sizeof(u32)==4); u32 me=(u32)sc(N_gettid); for(int i=0;;i++){ u32 z=0; if(__atomic_compare_exchange_n(&l.w,&z,me,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))return; if(i<100){ asm volatile("yield"); continue; }
-    u32 o=z&0x7fffffff; if(!(z&0x80000000)&&!__atomic_compare_exchange_n(&l.w,&z,z|0x80000000,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED))continue;
-    me|=0x80000000; /* others may sleep beside this one, and the owner wakes only one: who has slept wakes the next, whether there is one or not */ if(fwait(&l.w,o|0x80000000,20000000)==-110&&l.w==(o|0x80000000)&&sc(N_kill+1,o,0)==-3){ u32 w=o|0x80000000; if(__atomic_compare_exchange_n(&l.w,&w,me,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))return; } } }  // its owner was killed: take it over
-void unlock(Lock&l){ if(__atomic_exchange_n(&l.w,0,__ATOMIC_RELEASE)&0x80000000)fwake(&l.w,1); }
 static inline u64 tls(){ u64 v; asm("mrs %0,tpidr_el0":"=r"(v)); return v; }
+static u32 fast_tid();
+void lock(Lock&l){ static_assert(sizeof(u32)==4); u32 me=fast_tid(); for(int i=0;;i++){ u32 z=0; if(__atomic_compare_exchange_n(&l.w,&z,me,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))return; if(i<100){ asm volatile("yield"); continue; }
+    u32 o=z&0x7fffffff; if(!(z&0x80000000)&&!__atomic_compare_exchange_n(&l.w,&z,z|0x80000000,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED))continue;
+    me=(u32)sc(N_gettid)|0x80000000; /* 慢路径回查真实 tid 并防死锁接管；others may sleep beside this one, and the owner wakes only one */ if(fwait(&l.w,o|0x80000000,20000000)==-110&&l.w==(o|0x80000000)&&sc(N_kill+1,o,0)==-3){ u32 w=o|0x80000000; if(__atomic_compare_exchange_n(&l.w,&w,me,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))return; } } }  // its owner was killed: take it over
+void unlock(Lock&l){ if(__atomic_exchange_n(&l.w,0,__ATOMIC_RELEASE)&0x80000000)fwake(&l.w,1); }
 
 struct Bwr{ u64 wsize,wdone,wbuf,rsize,rdone,rbuf; };
 struct Td{ u64 target,cookie; u32 code,flags; u32 pid,euid; u64 dsize,osize,data,offs; };
@@ -23,8 +24,23 @@ enum{ W_TXN=1,W_DONE,W_NODE,W_DEAD,W_CLEARED,W_WAIT };
 enum{ L_REG=1,L_ENTER=2 };
 
 // ---- this process ---- forgotten in a forked child (the page is wiped), which then is a new binder process, as with the real driver
-struct Local{ u32 pid; Proc*p[3]; int fd[3]; int sock; Lock fl; struct{ u64 id; int fd; }in[1024]; }; static Local*L_;
-static Local*loc(){ if(!L_){ const u64 sz=(sizeof(Local)+4095)&~4095ul; i64 m=sc(N_mmap,0,sz,3,0x22,-1,0); sc(233,m,sz,18); u64 z=0; if(!__atomic_compare_exchange_n((u64*)&L_,&z,(u64)m,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))sc(N_munmap,m,sz); } if(!L_->pid)L_->pid=(u32)sc(N_getpid); return L_; }
+// 每线程私有缓存（随 Local 页 MADV_WIPEONFORK 自动在 fork 后清零）：消除高频加锁时的 SYS_gettid 与高频 ioctl 时查找 Thread* 的全局锁竞争
+struct TCache{ u64 tp; u32 tid; Thread*th[3]; };
+struct Local{ u32 pid; Proc*p[3]; int fd[3]; int sock; Lock fl; TCache tc[256]; struct{ u64 id; int fd; }in[1024]; }; static Local*L_;
+static inline u32 tslot(u64 tp){ return (u32)((tp>>12^tp>>6)&255); }
+static u32 fast_tid(){
+  Local*l=__atomic_load_n(&L_,__ATOMIC_ACQUIRE);
+  if(l&&l->pid){
+    u64 tp=tls(); TCache&c=l->tc[tslot(tp)];
+    if(__atomic_load_n(&c.tp,__ATOMIC_ACQUIRE)==tp){ u32 t=__atomic_load_n(&c.tid,__ATOMIC_RELAXED); if(t)return t; }
+    u32 t=(u32)sc(N_gettid);
+    u64 cur=__atomic_load_n(&c.tp,__ATOMIC_ACQUIRE);
+    if(cur==tp||(!cur&&__atomic_compare_exchange_n(&c.tp,&cur,tp,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)))__atomic_store_n(&c.tid,t,__ATOMIC_RELEASE);
+    return t;
+  }
+  return (u32)sc(N_gettid);
+}
+static Local*loc(){ if(!__atomic_load_n(&L_,__ATOMIC_ACQUIRE)){ const u64 sz=(sizeof(Local)+4095)&~4095ul; i64 m=sc(N_mmap,0,sz,3,0x22,-1,0); sc(233,m,sz,18); u64 z=0; if(!__atomic_compare_exchange_n((u64*)&L_,&z,(u64)m,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))sc(N_munmap,m,sz); } Local*l=__atomic_load_n(&L_,__ATOMIC_ACQUIRE); if(!l->pid){ l->fd[0]=l->fd[1]=l->fd[2]=-1; __atomic_store_n(&l->pid,(u32)sc(N_getpid),__ATOMIC_RELEASE); } return l; }
 static int procs_new(int ctx,u32 pid){ for(int i=0;i<MAXPROC;i++){ Proc&p=A->proc[i]; if(p.used)continue; memset(&p,0,sizeof p); p.used=true; p.idx=i; p.pid=pid; p.ctx=ctx; p.euid=ids.e; p.todo.init(); p.waiting.n=p.waiting.p=&p.waiting; p.nexth=1; memcpy(p.label,ids.ctx,96); return i; } return -1; }
 struct Sun2{ u16 fam; char p[108]; }; static int sname(u32 pid,int ctx,Sun2&s){ s.fam=1; char*w=s.p; *w++=0; const char*a="msh-binder-"; while(*a)*w++=*a++; u64 v=(u64)pid*4+ctx; u64 inst=A->magic; for(int k=0;k<2;k++){ for(int i=0;i<16;i++)*w++="0123456789abcdef"[(k?inst:v)>>(60-4*i)&15]; } return w-(char*)&s; }
 // An open binder is known by its odd size, not by its number: programs open it more than once, close it, and the number then belongs to something else.
@@ -35,6 +51,17 @@ i64 binder_mmap(u64*x,bool&mine){ mine=false; if(!L_||!L_->pid||(int)x[4]<0)retu
 
 static void tdone(Thread*t){ if(t->done.n)t->ndone++; else qadd(t->todo,&t->done); } // several messages can be sent before the first "sent" is read
 static Thread*me(Proc*p){ u64 t=tls(); Thread**h=&p->th[(t>>12^t>>6)&63]; for(Thread*x=*h;x;x=x->nx)if(x->tp==t)return x; Thread*x=anew<Thread>(); x->p=p; x->tp=t; x->todo.init(); x->done.type=W_DONE; x->nx=*h; *h=x; return x; }
+static Thread*me_fast(Local*l,int c,Proc*p){
+  u64 tp=tls(); TCache&tc=l->tc[tslot(tp)];
+  if(__atomic_load_n(&tc.tp,__ATOMIC_ACQUIRE)==tp){
+    Thread*x=__atomic_load_n(&tc.th[c],__ATOMIC_ACQUIRE);
+    if(x)return x;
+  }
+  lock(A->l); Thread*x=me(p); unlock(A->l);
+  u64 cur=__atomic_load_n(&tc.tp,__ATOMIC_ACQUIRE);
+  if(cur==tp||(!cur&&__atomic_compare_exchange_n(&tc.tp,&cur,tp,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED)))__atomic_store_n(&tc.th[c],x,__ATOMIC_RELEASE);
+  return x;
+}
 // A thread's own tokens end with it (a later thread can get the same address); one that has set none has its process'. A call always carries the sender's own, never that of the caller it is just serving.
 static void own(Thread*t){ if((t->otoken||t->oftoken)&&t->otid!=(u32)sc(N_gettid))t->otoken=t->oftoken=0; }
 static void wake(Thread*t){ __atomic_fetch_add(&t->ev,1,__ATOMIC_RELEASE); fwake(&t->ev); }
@@ -74,18 +101,31 @@ static void txn_free(Txn*t){ adel(t); }
 static void in_done(Thread*th,Txn*in){ th->stack=in->tparent; if(in->b)in->b->t=0; txn_free(in); }
 static void unpin(Proc*p);
 static u32 transact(Proc*p,Thread*th,const Td&d,bool reply){ Proc*to=0; Thread*tt=0; Node*node=0; Txn*in=0; bool ow=!reply&&(d.flags&1);
+  // 短消息无对象无 fd 快速路径：加锁前先将 ≤512B 载荷拷贝到栈，消除持锁缺页并把全局锁加解锁从 2 次减为 1 次
+  const bool fast_small=d.osize==0&&d.dsize<=512;
+  u8 sbuf[512];
+  if(fast_small&&d.dsize)memcpy(sbuf,(void*)d.data,d.dsize);
   lock(A->l); if(reply){ in=th->stack; if(!in||in->tot!=th){ unlock(A->l); return BR_FAILED; } tt=in->from; if(!tt||tt->p->dead){ in_done(th,in); unlock(A->l); return BR_DEAD_REPLY; } to=tt->p; }
   else { if((u32)d.target){ Ref*r=ref_h(p,(u32)d.target); if(!r||r->strong<=0){ /* a weak reference does not keep the object: it may be gone */ unlock(A->l); return BR_FAILED; } node=r->node; } else node=A->mgr[p->ctx]; if(!node||!node->p||node->p->dead){ unlock(A->l); return BR_DEAD_REPLY; } to=node->p; if(!ow)for(Txn*x=th->stack;x;x=x->tot==th?x->tparent:x->fparent)if(x->from&&x->from->p==to&&x->from!=th){ tt=x->from; break; } }
   if(!to->ubase){ unlock(A->l); return BR_DEAD_REPLY; } u64 dz=(d.dsize+7)&~7ul,oz=(d.osize+7)&~7ul; int ll=!reply&&node->secctx?(int)strlen(p->label)+1:0; if(d.dsize>BUFSZ||d.osize>BUFSZ){ unlock(A->l); return BR_FAILED; } Buf*b=balloc(to,dz+oz+((ll+7)&~7),ow); if(!b){ unlock(A->l); say("msh binder: %d -> %d: no room for %d bytes\n",(u64)p->pid,(u64)to->pid,d.dsize); return BR_FAILED; }
-  to->pins++; Txn*t=anew<Txn>(); if(node)node->strong++; unlock(A->l);
-  u8*w=bdata(to,b); if(d.dsize)memcpy(w,(void*)d.data,d.dsize); if(d.osize)memcpy(w+dz,(void*)d.offs,d.osize); if(ll)memcpy(w+dz+oz,p->label,ll);
-  int nf=0; u64*of=(u64*)(w+dz); u32 bad=0; lock(A->l); u64 done=0; for(u64 i=0;i<d.osize/8;i++,done++){ if(of[i]+24>d.dsize||(of[i]&3)){ bad=BR_FAILED; break; } Obj*x=(Obj*)(w+of[i]);
-    if(x->type==T_BINDER||x->type==T_WBINDER){ Node*n=node_get(p,x->h,x->cookie,x->flags,true); Ref*r=ref_for(to,n); bool s=x->type==T_BINDER; ref_inc(r,s,th); x->type=s?T_HANDLE:T_WHANDLE; x->h=r->h; x->cookie=0; }
-    else if(x->type==T_HANDLE||x->type==T_WHANDLE){ Node*n; if((u32)x->h){ Ref*r=ref_h(p,(u32)x->h); if(!r||(x->type==T_HANDLE&&r->strong<=0)){ bad=BR_FAILED; break; } n=r->node; } else n=A->mgr[p->ctx]; if(!n){ bad=BR_FAILED; break; } bool s=x->type==T_HANDLE; if(n->p==to){ x->type=s?T_BINDER:T_WBINDER; x->h=n->ptr; x->cookie=n->cookie; if(s)n->strong++; else n->weak++; node_note(n); } else { Ref*r=ref_for(to,n); ref_inc(r,s); x->h=r->h; x->cookie=0; } }
-    else if(x->type==T_FD){ x->cookie=((u64)t-ARENA)<<20|(__atomic_add_fetch(&A->ready,1,__ATOMIC_RELAXED)&0xffff)<<4|1; nf++; } // a drawing with many pictures has a file for each
-    else { say("msh binder: %d -> %d, call %d: object %d has the unknown type %x\n",(u64)p->pid,(u64)to->pid,(u64)d.code,i,(u64)x->type); bad=BR_FAILED; break; } }
-  b->dsz=d.dsize; b->osz=bad?done*8:d.osize; b->node=node; b->t=t; if(nf&&!bad){ unlock(A->l); for(u64 i=0;i<done&&!bad;i++){ Obj*x=(Obj*)(w+of[i]); if(x->type==T_FD&&!fd_send(to,x->cookie,(int)x->h))bad=BR_FAILED; } lock(A->l); }
-  if(!bad&&(to->dead||(node&&!node->p)))bad=BR_DEAD_REPLY; if(bad){ if(bad==BR_FAILED)say("msh binder: %d -> %d, call %d: refused at object %d of %d\n",(u64)p->pid,(u64)to->pid,(u64)d.code,done,d.osize/8); b->t=0; b->async=false; if(ow)to->freeasync+=b->size+64; buf_done(to,b); adel(t); if(reply&&bad==BR_DEAD_REPLY)in_done(th,in); unpin(to); unlock(A->l); return bad; } unpin(to);
+  Txn*t=anew<Txn>(); if(node)node->strong++;
+  u8*w=bdata(to,b);
+  int nf=0;
+  if(fast_small){
+    if(d.dsize)memcpy(w,sbuf,d.dsize);
+    if(ll)memcpy(w+dz,p->label,ll);
+    b->dsz=d.dsize; b->osz=0; b->node=node; b->t=t;
+  } else {
+    to->pins++; unlock(A->l);
+    if(d.dsize)memcpy(w,(void*)d.data,d.dsize); if(d.osize)memcpy(w+dz,(void*)d.offs,d.osize); if(ll)memcpy(w+dz+oz,p->label,ll);
+    u64*of=(u64*)(w+dz); u32 bad=0; lock(A->l); u64 done=0; for(u64 i=0;i<d.osize/8;i++,done++){ if(of[i]+24>d.dsize||(of[i]&3)){ bad=BR_FAILED; break; } Obj*x=(Obj*)(w+of[i]);
+      if(x->type==T_BINDER||x->type==T_WBINDER){ Node*n=node_get(p,x->h,x->cookie,x->flags,true); Ref*r=ref_for(to,n); bool s=x->type==T_BINDER; ref_inc(r,s,th); x->type=s?T_HANDLE:T_WHANDLE; x->h=r->h; x->cookie=0; }
+      else if(x->type==T_HANDLE||x->type==T_WHANDLE){ Node*n; if((u32)x->h){ Ref*r=ref_h(p,(u32)x->h); if(!r||(x->type==T_HANDLE&&r->strong<=0)){ bad=BR_FAILED; break; } n=r->node; } else n=A->mgr[p->ctx]; if(!n){ bad=BR_FAILED; break; } bool s=x->type==T_HANDLE; if(n->p==to){ x->type=s?T_BINDER:T_WBINDER; x->h=n->ptr; x->cookie=n->cookie; if(s)n->strong++; else n->weak++; node_note(n); } else { Ref*r=ref_for(to,n); ref_inc(r,s); x->h=r->h; x->cookie=0; } }
+      else if(x->type==T_FD){ x->cookie=((u64)t-ARENA)<<20|(__atomic_add_fetch(&A->ready,1,__ATOMIC_RELAXED)&0xffff)<<4|1; nf++; } // a drawing with many pictures has a file for each
+      else { say("msh binder: %d -> %d, call %d: object %d has the unknown type %x\n",(u64)p->pid,(u64)to->pid,(u64)d.code,i,(u64)x->type); bad=BR_FAILED; break; } }
+    b->dsz=d.dsize; b->osz=bad?done*8:d.osize; b->node=node; b->t=t; if(nf&&!bad){ unlock(A->l); for(u64 i=0;i<done&&!bad;i++){ Obj*x=(Obj*)(w+of[i]); if(x->type==T_FD&&!fd_send(to,x->cookie,(int)x->h))bad=BR_FAILED; } lock(A->l); }
+    if(!bad&&(to->dead||(node&&!node->p)))bad=BR_DEAD_REPLY; if(bad){ if(bad==BR_FAILED)say("msh binder: %d -> %d, call %d: refused at object %d of %d\n",(u64)p->pid,(u64)to->pid,(u64)d.code,done,d.osize/8); b->t=0; b->async=false; if(ow)to->freeasync+=b->size+64; buf_done(to,b); adel(t); if(reply&&bad==BR_DEAD_REPLY)in_done(th,in); unpin(to); unlock(A->l); return bad; } unpin(to);
+  }
   t->w.type=W_TXN; t->to=to; t->b=b; t->node=node; t->code=d.code; t->flags=d.flags; t->euid=ids.e; t->pid=t->rpid=p->pid; /* Linux hides the sender of a call without answer; HarmonyOS' kernel names it, and the picture service drops nameless drawings */ own(th); t->token=th->otoken?th->otoken:ids.token; t->ftoken=th->oftoken; t->nfd=nf; t->reply=reply; t->sec=ll?b->off+dz+oz:~0ul;
   if(reply){ tt->stack=in->fparent; in_done(th,in); qadd(tt->todo,&t->w); tdone(th); if(tt->waiting&&tt->procwork){} wake(tt); }
   else if(!ow){ t->need=true; t->from=th; t->fparent=th->stack; th->stack=t; th->deferred=true; if(tt){ qadd(tt->todo,&t->w); wake(tt); } else { qadd(to->todo,&t->w); wake_proc(to); } }
@@ -142,17 +182,26 @@ void binder_show(){ say("lock held by %d\n",(u64)(A->l.w&0x7fffffff)); for(int i
 
 // ---- tokens ---- who asks, in HarmonyOS' own terms (the interface of /dev/access_token_id, see kernel/ohos/access_tokenid.c)
 struct Pq{ u32 token,op; u8 yes; }; static Perm**pslot(u32 t){ return &A->perm[(t*2654435761u)>>22]; }
-static i64 token_ioctl(u32 c,u64 a){ Local*l=loc(); Thread*th=0; if(l->p[0]){ lock(A->l); th=me(l->p[0]); unlock(A->l); } if(th)own(th); u32 tid=(u32)sc(N_gettid); bool first=tid==l->pid; switch(c&255){ case 1: *(u64*)a=th&&th->otoken?th->otoken:ids.token; return 0; case 3: *(u64*)a=th?th->oftoken:0; return 0; case 2: if(first||!th){ ids.token=*(u64*)a; if(th)th->otoken=0; } else { th->otoken=*(u64*)a; th->otid=tid; } return 0; case 4: if(th){ th->oftoken=*(u64*)a; th->otid=tid; } return 0;
+static i64 token_ioctl(u32 c,u64 a){ Local*l=loc(); Thread*th=l->p[0]?me_fast(l,0,l->p[0]):0; if(th)own(th); u32 tid=fast_tid(); bool first=tid==l->pid; switch(c&255){ case 1: *(u64*)a=th&&th->otoken?th->otoken:ids.token; return 0; case 3: *(u64*)a=th?th->oftoken:0; return 0; case 2: if(first||!th){ ids.token=*(u64*)a; if(th)th->otoken=0; } else { th->otoken=*(u64*)a; th->otid=tid; } return 0; case 4: if(th){ th->oftoken=*(u64*)a; th->otid=tid; } return 0;
   case 5:{ u32*d=(u32*)a; lock(A->l); Perm*p=*pslot(d[0]); while(p&&p->token!=d[0])p=p->nx; if(!p){ p=anew<Perm>(); p->token=d[0]; p->nx=*pslot(d[0]); *pslot(d[0])=p; } unlock(A->l); memcpy(p->bits,d+1,256); return 0; }
   case 6:{ u32 t=*(u32*)a; lock(A->l); Perm**q=pslot(t); while(*q&&(*q)->token!=t)q=&(*q)->nx; if(*q){ Perm*p=*q; *q=p->nx; adel(p); } unlock(A->l); return 0; }
   case 7: case 8:{ Pq*q=(Pq*)a; if(q->op>=2048)return -EINVAL; lock(A->l); Perm*p=*pslot(q->token); while(p&&p->token!=q->token)p=p->nx; i64 r=p?0:(c&255)==8?-ENODATA:0; if(p){ if((c&255)==7)r=p->bits[q->op/32]>>(q->op%32)&1; else if(q->yes)p->bits[q->op/32]|=1u<<(q->op%32); else p->bits[q->op/32]&=~(1u<<(q->op%32)); } unlock(A->l); return r; } } return -ENOTTY; }
+// 标准 Binder 32 位精确编码（含 dir+size+type+nr），与 dma-buf ioctl（0x40086200..0x40086203 等）完全互斥；其余未知 'b' ioctl 仍强制走 fstat(ctx_real) 校验
+static inline bool known_binder_cmd(u32 cmd){
+  return cmd==0xc0306201u||cmd==0x40046205u||cmd==0x40046208u||cmd==0xc0046209u
+      ||cmd==0x40046207u||cmd==0x4018620du||cmd==0x40046203u||cmd==0x40046206u
+      ||cmd==0x40046210u||cmd==0x8008621eu||cmd==0x8020621fu||cmd==0x80286220u
+      ||cmd==0x40046221u;
+}
 bool binder_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){ u32 ty=cmd>>8&255; if((ty=='A'||ty=='b')&&!arena_have())return false; if(ty=='A'){ u32 n=cmd&255; if(n<1||n>8)return false; r=token_ioctl(cmd,arg); return true; } if(ty!='b')return false;
   if(cmd==0x40086200||cmd==0x40046201||cmd==0x40086201||cmd==0xc0086202||cmd==0x40086203)return false;   // the same letter is used by the kernel's dma-bufs: sync, name, fences out and in
-  // 必须先按真实 fstat 大小校验目标 fd 是本运行时的 binder memfd，再分发 switch，避免非 binder fd 撞上 'b' magic（如 Linux 6.12 扩展 dma-buf ioctl）被误吞
-  Local*l=loc(); int c=ctx_real((int)fd); if(c<0||!l->p[c])return false; Proc*p=l->p[c]; lock(A->l); Thread*th=me(p); unlock(A->l); r=0;
+  Local*l=loc(); int c=-1;
+  if(known_binder_cmd(cmd)){ for(int i=0;i<3;i++)if(l->p[i]&&l->fd[i]==(int)fd){ c=i; break; } }
+  if(c<0){ c=ctx_real((int)fd); if(c<0||!l->p[c])return false; l->fd[c]=(int)fd; }
+  Proc*p=l->p[c]; Thread*th=me_fast(l,c,p); r=0;
   switch(cmd&255){ case 1:{ Bwr*b=(Bwr*)arg; if(b->wsize>b->wdone)r=do_write(p,th,b); if(r){ b->rdone=0; return true; } if(b->rsize>b->rdone)r=do_read(p,th,b,false); return true; }
   case 5: p->maxth=*(int*)arg; return true; case 7: case 13:{ Obj o={}; if((cmd&255)==13)memcpy(&o,(void*)arg,24); lock(A->l); if(A->mgr[c])r=-16; else { Node*n=node_get(p,o.h,o.cookie,o.flags,true); n->strong++; n->told=n->toldw=true; n->secctx=o.flags&0x1000; A->mgr[c]=n; } unlock(A->l); return true; }
-  case 8: lock(A->l); { Thread**h=&p->th[(th->tp>>12^th->tp>>6)&63]; if(!th->stack&&th->todo.empty()){ while(*h!=th)h=&(*h)->nx; *h=th->nx; if(th->done.n)qdel(&th->done); adel(th); } } unlock(A->l); return true; case 9: *(int*)arg=8; return true; case 3: case 6: case 16: return true;
+  case 8:{ u64 tp=tls(); TCache&tc=l->tc[tslot(tp)]; if(__atomic_load_n(&tc.tp,__ATOMIC_ACQUIRE)==tp)__atomic_store_n(&tc.th[c],(Thread*)0,__ATOMIC_RELEASE); lock(A->l); { Thread**h=&p->th[(th->tp>>12^th->tp>>6)&63]; if(!th->stack&&th->todo.empty()){ while(*h!=th)h=&(*h)->nx; *h=th->nx; if(th->done.n)qdel(&th->done); adel(th); } } unlock(A->l); return true; } case 9: *(int*)arg=8; return true; case 3: case 6: case 16: return true;
   case 30: *(u64*)arg=5; return true; case 31: case 32:{ u64*o=(u64*)arg; o[0]=th->token; o[1]=th->ftoken; o[2]=o[3]=0; if((cmd&255)==32)o[4]=th->rpid; return true; } case 33: return true; case 14: case 15:{ if((cmd&255)==15&&(cmd>>16&0x3fff)==8)((u32*)arg)[1]=1; return true; } }
   static u32 seen[8]; bool logged=false; for(auto&s:seen){ u32 v=__atomic_load_n(&s,__ATOMIC_RELAXED); if(v==cmd){ logged=true; break; } if(!v&&__atomic_compare_exchange_n(&s,&v,cmd,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED))break; }
   if(!logged)say("msh binder: ioctl %x\n",(u64)cmd); r=-EINVAL; return true; }
