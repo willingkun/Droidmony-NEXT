@@ -1438,7 +1438,7 @@
        screen->info.have_KHR_external_memory_fd &&
        screen->info.have_EXT_external_memory_dma_buf &&
        screen->info.have_EXT_queue_family_foreign
-@@ -3892,7 +3895,17 @@
+@@ -3892,10 +3895,20 @@
        goto fail;
     }
  
@@ -1460,6 +1460,9 @@
 +      }
 +#endif
 +   }
+ 
+    if (zink_set_driver_strings(screen)) {
+       mesa_loge("ZINK: failed to set driver strings\n");
 @@ -3984,6 +3997,9 @@
  
     check_hic_shader_read(screen);
