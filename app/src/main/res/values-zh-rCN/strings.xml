@@ -15,13 +15,13 @@
     <string name="requirements">运行要求</string>
     <string name="what_it_takes_to_run">运行HarmonyOS需要满足以下条件。</string>
     <string name="chip">芯片</string>
-    <string name="needs_snapdragon">%1$s（需要：Snapdragon）</string>
+    <string name="needs_adreno_or_mali">%1$s（需要：Adreno或Mali GPU）</string>
     <string name="needs_12_or_newer">%1$s（需要：12或更高版本）</string>
     <string name="kernel">内核</string>
     <string name="needs_4_19_or_newer">%1$s（需要：4.19或更高版本）</string>
     <string name="free_space">可用空间</string>
     <string name="needs">%1$s（需要：至少%2$s）</string>
-    <string name="only_snapdragon_phones_are_supported">目前仅支持搭载Snapdragon芯片的手机。其他芯片无法显示HarmonyOS的画面。</string>
+    <string name="only_adreno_and_mali_are_supported">只有Adreno（Snapdragon）以及Mali-G310、G610、G710及更新的Mali、Immortalis GPU才能显示HarmonyOS的画面。</string>
     <string name="linux_4_19_or_newer">需要4.19或更高版本的内核。</string>
     <string name="creating_a_container_takes_make">创建容器需要%1$s可用空间。请先释放空间。</string>
     <string name="lift_the_battery_limit">解除电池限制</string>
@@ -554,7 +554,8 @@
     <string name="source_code">源代码</string>
     <string name="license_droidmony">Droidmony是开源软件，以GNU Affero General Public License v3.0发布。您可以在遵守许可证条款的前提下自由使用、修改和分发。本软件不提供任何担保。</string>
     <string name="licenses_inside_the_app">应用中包含的组件</string>
-    <string name="license_mesa">用GPU绘制HarmonyOS画面的驱动程序。使用了为Droidmony修改的Turnip、zink、EGL和OpenGL ES。</string>
+    <string name="license_mesa">用GPU绘制HarmonyOS画面的驱动程序。使用了为Droidmony修改的Turnip、PanVK、zink、EGL和OpenGL ES。</string>
+    <string name="license_panvk_kbase">让Mesa的PanVK在搭载Mali GPU的手机内核驱动上运行的补丁。</string>
     <string name="license_openharmony_huks">保管HarmonyOS密钥的组件，已为Droidmony修改。</string>
     <string name="license_openharmony_drivers_peripheral">处理PIN和用户身份验证的组件，已为Droidmony修改。</string>
     <string name="license_openharmony_drivers_interface">定义HarmonyOS调用驱动程序的方式，也使用了音频驱动的头文件。</string>

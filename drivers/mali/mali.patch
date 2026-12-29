@@ -1,0 +1,263 @@
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index aad56a3..382aa65 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2528,6 +2528,8 @@ kbase_kmod_bo_import_host(struct pan_kmod_dev *dev, void *host_ptr,
+    return &kbase_bo->base;
+ }
+ 
++__thread bool kbase_kmod_import_for_display;
++
+ static struct pan_kmod_bo *
+ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+                          struct pan_kmod_vm *exclusive_vm, int fd,
+@@ -2558,6 +2560,13 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+    if (kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP)
+       import_flags |= BASE_MEM_CACHED_CPU;
+ 
++   /* msh: with COHERENT_SYSTEM the GPU's writes go through caches shared with
++    * the CPU, and cleaning the GPU's L2 at the end of a submit does not bring
++    * them to memory. The display controller reads memory only: pieces of 64
++    * bytes of the picture before were seen (Dimensity 9400+, ACE-Lite). */
++   if (external_import && kbase_kmod_import_for_display)
++      import_flags &= ~(uint64_t)BASE_MEM_COHERENT_SYSTEM;
++
+    /* Bring-up escape hatch: PANVK_KBASE_IMPORT_CLEAR/SET adjust the
+     * MEM_IMPORT flag word (hex masks) to probe DDK-specific import
+     * behavior without rebuilding. */
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 223a2cf..3795d0d 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -61,6 +61,11 @@ uint64_t kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev);
+  * faults), one KBASE_IOCTL_MEM_QUERY; the BO size off kbase or on error. */
+ uint64_t kbase_kmod_bo_committed_size(struct pan_kmod_dev *dev,
+                                       struct pan_kmod_bo *bo);
++/* msh: set around pan_kmod_bo_import() by the thread that imports a buffer
++ * the display reads. Such a buffer must not share caches with the CPU, see
++ * kbase_kmod_import_dmabuf(). */
++extern __thread bool kbase_kmod_import_for_display;
++
+ struct pan_kmod_bo *kbase_kmod_bo_import_host(struct pan_kmod_dev *dev,
+                                             void *host_ptr, uint64_t size);
+ 
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index a960824..0449997 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -3260,10 +3260,30 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+          continue;
+       }
+ 
++      /* msh: bound external sync_file CPU waits so a wedged upstream fence
++       * never blocks vkQueueSubmit forever; on timeout pending_data is kept
++       * for later cleanup or retry. */
++      uint64_t wait_ms = 3000;
++      const char *wait_env = getenv("PANVK_KBASE_SYNC_WAIT_TIMEOUT_MS");
++      if (wait_env && *wait_env) {
++         unsigned long long v = strtoull(wait_env, NULL, 10);
++         if (v > 0)
++            wait_ms = (uint64_t)v;
++      }
++      uint64_t now_ns = os_time_get_nano();
++      uint64_t deadline = wait_ms >= UINT64_MAX / 1000000ull ||
++                          UINT64_MAX - now_ns <= wait_ms * 1000000ull
++                             ? UINT64_MAX
++                             : now_ns + wait_ms * 1000000ull;
++
+       result = vk_sync_wait(&dev->vk, wait->sync, wait->wait_value,
+-                            VK_SYNC_WAIT_COMPLETE, UINT64_MAX);
+-      if (result != VK_SUCCESS)
++                            VK_SYNC_WAIT_COMPLETE, deadline);
++      if (result != VK_SUCCESS) {
++         if (result == VK_TIMEOUT)
++            mesa_loge("panvk: kbase sync wait timed out after %" PRIu64 " ms",
++                      wait_ms);
+          return result;
++      }
+    }
+ 
+    reset_trace_bufs(queue);
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index 506e2db..cdf0f1d 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -3,6 +3,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#ifdef HAVE_PAN_KMOD_KBASE
++#include "kmod/kbase_kmod.h"
++#endif
+ #include "genxml/decode.h"
+ 
+ #include "vulkan/util/vk_util.h"
+@@ -110,7 +113,18 @@ panvk_AllocateMemory(VkDevice _device,
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+ 
++#ifdef HAVE_PAN_KMOD_KBASE
++      /* msh: drivers/vulkan/icd.cc marks buffers that go to the screen */
++      for (const VkBaseInStructure *ext = pAllocateInfo->pNext; ext;
++           ext = ext->pNext) {
++         if ((uint32_t)ext->sType == 1000999001u)
++            kbase_kmod_import_for_display = true;
++      }
++#endif
+       mem->bo = pan_kmod_bo_import(device->kmod.dev, fd_info->fd);
++#ifdef HAVE_PAN_KMOD_KBASE
++      kbase_kmod_import_for_display = false;
++#endif
+       if (!mem->bo) {
+          result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
+          goto err_destroy_mem;
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 06c661e..d209da9 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -715,6 +715,7 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
+ {
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
++   kbase_sync_file_waiter_free(ks);
+    ks->state = KBASE_CPU_SYNC_SIGNALED;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+@@ -730,6 +731,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+    struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
+    mtx_lock(&ks->mutex);
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks);
+    ks->state = KBASE_CPU_SYNC_RESET;
+    ks->result = VK_SUCCESS;
+    ks->pending_data = NULL;
+@@ -761,6 +763,7 @@ panvk_kbase_sync_set_pending(
+     * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
+     * in-progress wait on the old payload would be a genuine bug. */
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   kbase_sync_file_waiter_free(ks);
+    ks->pending_data = data;
+    ks->pending_wait = wait;
+    memcpy(ks->targets, targets, sizeof(ks->targets));
+@@ -872,6 +875,8 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+          mtx_lock(&ks->mutex);
+          if (result == VK_SUCCESS) {
+             ks->state = KBASE_CPU_SYNC_SIGNALED;
++            if (ks->pending_data == data && ks->pending_wait == wait)
++               kbase_sync_file_waiter_free(ks);
+             ks->pending_data = NULL;
+             ks->pending_wait = NULL;
+          } else if (result == VK_TIMEOUT) {
+@@ -879,6 +884,10 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+          } else {
+             ks->state = KBASE_CPU_SYNC_FAILED;
+             ks->result = result;
++            if (ks->pending_data == data && ks->pending_wait == wait)
++               kbase_sync_file_waiter_free(ks);
++            ks->pending_data = NULL;
++            ks->pending_wait = NULL;
+          }
+          u_cnd_monotonic_broadcast(&ks->cond);
+          mtx_unlock(&ks->mutex);
+@@ -964,6 +973,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+    assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
+    assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
+ 
++   kbase_sync_file_waiter_free(ks_dst);
+    ks_dst->state = ks_src->state;
+    ks_dst->result = ks_src->result;
+    ks_dst->pending_data = ks_src->pending_data;
+@@ -997,26 +1007,28 @@ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
+    if (waiter->fd < 0)
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+ 
+-   int timeout_ms;
+-   if (abs_timeout_ns == 0xFFFFFFFFFFFFFFFFULL) {
+-      timeout_ms = -1;
+-   } else {
+-      uint64_t now = os_time_get_nano();
+-      if (abs_timeout_ns <= now)
+-         timeout_ms = 0;
+-      else
+-         timeout_ms = (int)((abs_timeout_ns - now) / 1000000ull);
+-   }
+-
+    struct pollfd pfd = {
+       .fd = waiter->fd,
+       .events = POLLIN | POLLERR | POLLHUP,
+    };
+ 
+    while (true) {
++      int timeout_ms;
++      if (abs_timeout_ns == 0xFFFFFFFFFFFFFFFFULL) {
++         timeout_ms = -1;
++      } else {
++         uint64_t now = os_time_get_nano();
++         if (abs_timeout_ns <= now) {
++            timeout_ms = 0;
++         } else {
++            uint64_t rem_ms = (abs_timeout_ns - now + 999999ull) / 1000000ull;
++            timeout_ms = rem_ms > INT_MAX ? INT_MAX : (int)rem_ms;
++         }
++      }
++
+       int ret = poll(&pfd, 1, timeout_ms);
+       if (ret > 0) {
+-         if (pfd.revents & (POLLERR | POLLHUP))
++         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+             return VK_ERROR_DEVICE_LOST;
+          return VK_SUCCESS;
+       } else if (ret == 0) {
+@@ -1422,6 +1434,7 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+       break;
+ 
+    default:
++      mesa_loge("panvk: %s not supported", device->model->name);
+       result = panvk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
+                             "%s not supported", device->model->name);
+       goto fail_kbase;
+diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+index 64b7169..5914ac6 100644
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -1442,6 +1442,29 @@ lower_load_constant(nir_builder *b, nir_intrinsic_instr *intr,
+     */
+    nir_def *offset =
+       nir_iadd_imm(b, intr->src[0].ssa, nir_intrinsic_base(intr));
++
++   /* msh: keep the read inside the table (for both dynamic and folded constant
++    * out-of-range offsets, e.g. -1 widened unsigned to 64 bits -> 4 GiB fault).
++    * Preserve the original align_mul / align_offset contract when possible.
++    */
++   uint32_t align_mul = nir_intrinsic_align_mul(intr);
++   uint32_t align_off = nir_intrinsic_align_offset(intr);
++   {
++      const uint32_t bytes = intr->def.num_components * intr->def.bit_size / 8;
++      const uint32_t rest = align_off % align_mul;
++      const uint32_t total = b->shader->constant_data_size;
++      uint32_t last = total > bytes ? total - bytes : 0;
++
++      if (last >= rest) {
++         last = (last - rest) / align_mul * align_mul + rest;
++      } else {
++         last = 0;
++         align_mul = 1;
++         align_off = 0;
++      }
++      offset = nir_umin(b, offset, nir_imm_intN_t(b, last, offset->bit_size));
++   }
++
+    nir_def *base = PAN_ARCH >= 9
+                       ? nir_load_constant_base_ptr(b, 1, 64)
+                       : load_sysval(b, common, 64, constant_data);
+@@ -1449,8 +1472,8 @@ lower_load_constant(nir_builder *b, nir_intrinsic_instr *intr,
+    nir_def *val = nir_load_global_constant(
+       b, intr->def.num_components, intr->def.bit_size, addr,
+       .access = ACCESS_CAN_REORDER | ACCESS_NON_WRITEABLE,
+-      .align_mul = nir_intrinsic_align_mul(intr),
+-      .align_offset = nir_intrinsic_align_offset(intr));
++      .align_mul = align_mul,
++      .align_offset = align_off);
+ 
+    nir_def_replace(&intr->def, val);
+ 

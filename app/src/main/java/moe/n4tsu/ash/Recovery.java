@@ -19,8 +19,16 @@ class Recovery {
   /** The file has to be there before the start: HarmonyOS writes only into what exists. */
   void ready() throws IOException { File f = misc(); f.getParentFile().mkdirs(); if (f.length() < 65536) try (RandomAccessFile r = new RandomAccessFile(f, "rw")) { r.setLength(65536); } }
   /** Reads the note and takes it away: "" nothing, "wipe" a factory reset, "menu" this menu. */
-  String note() { File f = misc(); byte[] b = new byte[65536]; int n; try (FileInputStream i = new FileInputStream(f)) { n = i.read(b); } catch (IOException e) { return ""; } String s = n <= 0 ? "" : new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1); if (n > 0 && b[0] != 0) android.util.Log.i("msh", "misc: " + s.replaceAll("[^ -~]+", " | ")); return meaning(s); }
-  static String meaning(String s) { if (!s.startsWith("boot_updater") && !s.startsWith("boot_recovery") && !s.startsWith("boot_erecovery")) return ""; return s.contains("--user_wipe_data") || s.contains("--factory_wipe_data") || s.contains("--wipe_data") ? "wipe" : "menu"; }
+  String note() { File f = misc(); byte[] b = new byte[65536]; int n; try (FileInputStream i = new FileInputStream(f)) { n = i.read(b); } catch (IOException e) { return ""; } if (n <= 0 || b[0] == 0) return "";
+    // 仅解析有效命令区（第一个 NUL 前的命令头 + 64 字节之后的 recovery 参数区第一个 NUL 前），避免匹配 64KB 残留垃圾数据
+    int cEnd = 0; while (cEnd < Math.min(n, 32) && b[cEnd] != 0) cEnd++;
+    String cmd = new String(b, 0, cEnd, java.nio.charset.StandardCharsets.ISO_8859_1);
+    int rStart = Math.min(n, 64), rEnd = rStart; while (rEnd < Math.min(n, 2048) && b[rEnd] != 0) rEnd++;
+    String rec = rEnd > rStart ? new String(b, rStart, rEnd - rStart, java.nio.charset.StandardCharsets.ISO_8859_1) : "";
+    String full = rec.isEmpty() ? cmd : cmd + "\n" + rec;
+    android.util.Log.i("msh", "misc: " + full.replaceAll("[^ -~]+", " | "));
+    return meaning(full); }
+  static String meaning(String s) { int nul = s.indexOf('\0'); if (nul >= 0) s = s.substring(0, nul); String[] tok = s.trim().split("\\s+"); if (tok.length == 0) return ""; String head = tok[0]; if (!head.equals("boot_updater") && !head.equals("boot_recovery") && !head.equals("boot_erecovery")) return ""; for (int i = 1; i < tok.length; i++) if (tok[i].equals("--user_wipe_data") || tok[i].equals("--factory_wipe_data") || tok[i].equals("--wipe_data")) return "wipe"; return "menu"; }
   void taken() { File f = misc(); try (RandomAccessFile r = new RandomAccessFile(f, "rw")) { r.write(new byte[65536]); r.getFD().sync(); } catch (IOException e) { } }
 
   /** Everything the user and the apps have made: first out of the way in one step, so that a reset is never half done; then deleted. The security chip's secrets belong to the device and stay. */

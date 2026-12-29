@@ -1,5 +1,5 @@
-Mesa 27.0.0-devel, changed for Droidmony (drivers/mesa/mesa.patch).
-Used here: Turnip, zink, EGL, OpenGL ES.
+Mesa 27.0.0-devel (Turnip, zink, EGL, OpenGL ES via drivers/mesa/mesa.sh, changed by drivers/mesa/mesa.patch)
+and Mesa 26.3.0-devel (PanVK via drivers/mali/mali.sh, with panvk-kbase-android and drivers/mali/mali.patch; see panvk-kbase.txt for GPL-2.0 WITH Linux-syscall-note UAPI declarations).
 
 Most of it is under the MIT license. The parts with another license follow after the list of copyright holders.
 

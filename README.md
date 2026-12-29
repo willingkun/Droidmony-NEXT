@@ -16,9 +16,9 @@
 
 ---
 
-Droidmony starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs run directly on the phone's CPU, and Droidmony's runtime takes the kernel's place. Besides the HarmonyOS of the Pura 70 Pro+, it also runs the desktop one of the MateBook Pro.
+Droidmony-NEXT (based on [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony)) starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs run directly on the phone's CPU, and its runtime takes the kernel's place. Besides the HarmonyOS of the Pura 70 Pro+, it also runs the desktop one of the MateBook Pro.
 
-> **Work in progress.** Expect rough edges. Only Snapdragon phones are supported for now.
+> **Work in progress.** Expect rough edges. Supports Qualcomm Snapdragon (Adreno) and newer Arm Mali / Immortalis CSF GPUs (such as MediaTek Dimensity 9000–9500). Uses package name `com.harmory.kun` and installs side by side with upstream `moe.n4tsu.ash`.
 
 ## What it can do
 
@@ -34,7 +34,7 @@ Droidmony starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs ru
 
 These are the next things to work on, in no fixed order. Help is welcome.
 
-- **GPUs other than Adreno.** The graphics driver only knows Qualcomm's Adreno, so phones with Mali, Immortalis, Xclipse or PowerVR cannot run HarmonyOS yet.
+- **Legacy Mali (Job Manager), Xclipse and PowerVR GPUs.** PanVK in Droidmony relies on Arm Mali CSF KCPU sync queues (Mali-G310/G610/G710 and newer). Older Job Manager Mali (G78/G77/G68/G57 and earlier), Samsung Xclipse and PowerVR GPUs are not supported yet.
 - **Downloads from AppGallery.** It asks for a certificate that only HUAWEI's own devices carry. Signing in with a HUAWEI ID works, and `.hap` files can be installed from Droidmony.
 - **Calls and SMS.** The SIM's status is shown, but HarmonyOS cannot use it to call or text.
 - **Bluetooth, NFC and location.**
@@ -51,13 +51,13 @@ These are the next things to work on, in no fixed order. Help is welcome.
 
 Each HarmonyOS process is an ordinary Linux process inside the app. What Android's kernel lacks, and the system calls an app may not make, are handled by Droidmony's runtime.
 
-Graphics go to the phone's GPU through Mesa's Turnip driver, with a layer added for HarmonyOS. Drivers of Droidmony's own connect the display, touch, sound, video, cameras, Wi-Fi and SIM to Android.
+Graphics go to the phone's GPU through Mesa's Turnip driver (Adreno) or PanVK driver (Mali/Immortalis CSF), with a layer added for HarmonyOS. Drivers of Droidmony's own connect the display, touch, sound, video, cameras, Wi-Fi and SIM to Android.
 
 More in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Getting started
 
-1. Download the APK from the [releases](https://github.com/NarYuki/Droidmony/releases/latest) and install it, or [build it yourself](docs/building.md).
+1. Download the APK from the [releases](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/releases/latest) and install it, or [build it yourself](docs/building.md).
 2. Open Droidmony and lift the limits on battery and processes in its setup. HarmonyOS runs more than 100 processes.
 3. Create a container. The app downloads the firmware from HUAWEI's server (7 GB, or 12 GB for the desktop), or takes an update package you already have.
 4. Start it, and go through the setup guide.
@@ -66,7 +66,7 @@ Android 12 and Linux 4.19 or newer are needed. Making a container needs 13 GB of
 
 ## Taking part
 
-Faults, requests and reports on phones are welcome as [issues](https://github.com/NarYuki/Droidmony/issues/new/choose), questions in the [discussions](https://github.com/NarYuki/Droidmony/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says how, also for pull requests. Translations into your language are welcome: [how to translate](docs/translating.md). Please report security problems [in private](SECURITY.md).
+Faults, requests and reports on phones are welcome as [issues](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues/new/choose), questions in the [discussions](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says how, also for pull requests. Translations into your language are welcome: [how to translate](docs/translating.md). Please report security problems [in private](SECURITY.md).
 
 ## Legal
 
@@ -80,4 +80,4 @@ The Android robot is reproduced or modified from work created and shared by Goog
 
 ## Acknowledgements
 
-Droidmony was inspired by [iDroid](https://github.com/tiann/iDroid). Our heartfelt thanks to its authors.
+Droidmony-NEXT is based on [Droidmony](https://github.com/NarYuki/Droidmony) by NarYuki, which was inspired by [iDroid](https://github.com/tiann/iDroid). Our heartfelt thanks to their authors.

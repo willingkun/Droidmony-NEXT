@@ -47,15 +47,15 @@ class Version private constructor(private val n: List<Int>) : Comparable<Version
 /** A release on GitHub: its page, and the app in it (empty if there is none). */
 class Release(val version: Version, val text: String, val page: String, val apk: String, val size: Long) {
     companion object {
-        const val SOURCE = "https://github.com/NarYuki/Droidmony"
-        const val ASK = "https://api.github.com/repos/NarYuki/Droidmony/releases?per_page=30"
+        const val SOURCE = "https://github.com/xuzikun0315-glitch/Droidmony-NEXT"
+        const val ASK = "https://api.github.com/repos/xuzikun0315-glitch/Droidmony-NEXT/releases?per_page=30"
         fun newer(answer: String, now: Version) = list(answer).filter { it.version > now }
         /** The releases in GitHub's answer, the newest first. Drafts and trials do not count, nor does anything that leads elsewhere. */
         fun list(answer: String): List<Release> = (Json.parse(answer) as? List<*> ?: throw IllegalArgumentException("no list of releases")).mapNotNull { x ->
             val r = x as? Map<*, *> ?: return@mapNotNull null; if (r["draft"] == true || r["prerelease"] == true) return@mapNotNull null
             val v = Version.of(r["tag_name"] as? String ?: "") ?: return@mapNotNull null
             val page = r["html_url"] as? String ?: ""; if (!page.startsWith("$SOURCE/releases/")) return@mapNotNull null
-            val a = (r["assets"] as? List<*> ?: emptyList<Any?>()).mapNotNull { it as? Map<*, *> }.firstOrNull { it["name"] == "droidmony-$v.apk" && (it["browser_download_url"] as? String ?: "").startsWith("$SOURCE/releases/download/") }
+            val a = (r["assets"] as? List<*> ?: emptyList<Any?>()).mapNotNull { it as? Map<*, *> }.firstOrNull { (it["name"] == "Droidmony-NEXT-$v.apk" || it["name"] == "droidmony-$v.apk") && (it["browser_download_url"] as? String ?: "").startsWith("$SOURCE/releases/download/") }
             Release(v, r["body"] as? String ?: "", page, a?.get("browser_download_url") as? String ?: "", (a?.get("size") as? Num)?.text?.toLongOrNull() ?: 0) }.sortedByDescending { it.version }
     }
 }

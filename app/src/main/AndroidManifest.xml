@@ -23,14 +23,14 @@
   </queries>
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
-  <application android:label="Droidmony" android:icon="@mipmap/icon" android:allowBackup="false" android:dataExtractionRules="@xml/keep" android:theme="@style/Page" android:enableOnBackInvokedCallback="true">
+  <application android:label="Droidmony-NEXT" android:icon="@mipmap/icon" android:allowBackup="false" android:dataExtractionRules="@xml/keep" android:theme="@style/Page" android:enableOnBackInvokedCallback="true">
     <activity android:name=".Home" android:process=":home" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Page" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|layoutDirection|locale|fontScale">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
     <!-- HarmonyOS' screen: a window of its own beside Droidmony's pages -->
-    <activity android:name=".Main" android:label="HarmonyOS" android:taskAffinity="moe.n4tsu.ash.screen" android:exported="false" android:launchMode="singleTask" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density"/>
+    <activity android:name=".Main" android:label="HarmonyOS" android:taskAffinity="${applicationId}.screen" android:exported="false" android:launchMode="singleTask" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density"/>
     <!-- the menu that three fingers bring over HarmonyOS' screen; one of Droidmony's pages, so it lives with them -->
-    <activity android:name=".Menu" android:process=":home" android:exported="false" android:taskAffinity="moe.n4tsu.ash.screen" android:excludeFromRecents="true" android:theme="@style/Over" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|layoutDirection|locale|fontScale"/>
+    <activity android:name=".Menu" android:process=":home" android:exported="false" android:taskAffinity="${applicationId}.screen" android:excludeFromRecents="true" android:theme="@style/Over" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|layoutDirection|locale|fontScale"/>
     <!-- HarmonyOS goes on while another app is in front -->
     <service android:name=".Running" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Runs the operating system of a container the user has started"/></service>
     <service android:name=".Work" android:process=":home" android:exported="false" android:foregroundServiceType="dataSync"/>

@@ -16,7 +16,7 @@ The method is the one iDroid (github.com/tiann/iDroid) made known for Android on
 | Wi-Fi | `drivers/wifi/` | a chip and a `wpa_supplicant` of our own: one network is on the air, the one Android is on, and the login has been done already. HarmonyOS joins it by itself |
 | SIM | `drivers/sim/ril.cc` | a modem library of our own: operator, strength and kind of network as Android reports them, the network's time zone; mobile data is `rmnet0` |
 | Screen, touch, sound, video | `drivers/`, `native/`, `protocol/` | HarmonyOS' allocator, composer, sound and codec drivers are ours and talk to the app: pictures are handed to Android's compositor without a copy, sound goes to AAudio, video is decoded by MediaCodec |
-| GPU | `drivers/vulkan/icd.cc`, `drivers/mesa/` | Mesa's Turnip on `/dev/kgsl-3d0`, behind a front that adds what HarmonyOS asks of a Vulkan driver |
+| GPU | `drivers/vulkan/icd.cc`, `drivers/mesa/`, `drivers/mali/` | Mesa's Turnip on `/dev/kgsl-3d0` (Adreno) or PanVK on `/dev/mali0` (Mali/Immortalis CSF, with KCPU sync in `drivers/kbase.h`), behind a front that adds what HarmonyOS asks of a Vulkan driver |
 
 **Protection of the phone:** programs of HarmonyOS can signal only processes of this runtime; nothing is written to the real `/proc/sys` or `/sys`; `reboot` only ends or restarts HarmonyOS, mounts are kept per process inside the runtime, namespaces do nothing.
 
@@ -39,7 +39,7 @@ A container that shares another's system files is upgraded after that one. Files
 An upgrade begins five seconds after it is announced; a tap in that time calls it off, and then nothing is changed and HarmonyOS is not started. The sums of Droidmony's files in the container are taken before and after, and what differs is kept in `files/ID/changes/N` for the N-th upgrade: "About this container" shows it when an upgrade is tapped.
 
 **The start, and why it fails** (`Startup.kt`, `Monitor.kt`). HarmonyOS' init writes to the kernel's log which services it starts, which have ended and how, and which of its milestones (`bootevent.*`, 19 on the Pura) are reached. From that come the percentage and the name of the service started last, in the overlay, the notification and the container's page. A start is given up only for an error, never for the time it takes:
-* the GPU driver does not know the GPU (its log), or there is no Adreno;
+* the GPU driver does not know the GPU (its log), or there is neither Adreno (`/dev/kgsl-3d0`) nor CSF Mali (`/dev/mali0`);
 * a service without which there is no picture has crashed, was started again and has crashed again;
 * such a service was killed three times from outside, which is Android's limit on processes;
 * init or the runtime's helper has ended.

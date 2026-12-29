@@ -18,7 +18,19 @@ class Tree(private val c: Context, val id: String) {
         while (todo.isNotEmpty()) { val w = todo.removeFirst(); if (w == "..") { if (names.isNotEmpty()) names.removeAt(names.size - 1); at = File(root, names.joinToString("/")); continue }; val f = File(at, w)
             if (Files.isSymbolicLink(f.toPath())) { val t = Os.readlink(f.path); if (t.startsWith(c.filesDir.path + "/") || t.startsWith("/data/data/")) { names += w; at = f; continue }; if (++n > 20) throw IOException("links"); if (t.startsWith("/")) { names.clear(); at = root }; todo.addAll(0, t.split('/').filter { it.isNotEmpty() && it != "." }); continue }
             names += w; at = File(root, names.joinToString("/")) }
-        if (secret(names.joinToString("/"))) throw IOException("dev/msh_tee"); return at }
+        if (secret(names.joinToString("/"))) throw IOException("dev/msh_tee")
+        // S-05：解析真实 canonical 路径二次校验，防止经由宿主绝对路径符号链接绕过 dev/msh_tee 保护或越出应用数据目录
+        val canon = at.canonicalPath
+        val rootCanon = root.canonicalPath
+        val filesCanon = c.filesDir.canonicalPath
+        if (canon != filesCanon && !canon.startsWith("$filesCanon/")) throw IOException("outside")
+        if (canon == rootCanon || canon.startsWith("$rootCanon/")) {
+            val rel = canon.removePrefix(rootCanon).trimStart('/')
+            if (secret(rel)) throw IOException("dev/msh_tee")
+        } else if ("/dev/msh_tee" in canon) {
+            throw IOException("dev/msh_tee")
+        }
+        return at }
     private fun name(f: File) = f.path.removePrefix(root.path).trimStart('/')
     fun list(path: String): List<Entry> { val dir = real(path); val p = name(dir); return (dir.listFiles() ?: throw IOException(if (dir.exists()) "not readable" else "missing")).mapNotNull { f -> val q = if (p.isEmpty()) f.name else "$p/${f.name}"; if (secret(q)) return@mapNotNull null; val l = if (Files.isSymbolicLink(f.toPath())) Os.readlink(f.path).takeUnless { it.startsWith("/data/") } else null; val r = if (l == null) f else try { real(q) } catch (e: IOException) { f }; Entry(f.name, q, r.isDirectory, r.length(), r.lastModified(), l, f.name.startsWith(".")) }.sortedWith(compareBy({ !it.folder }, { it.name.lowercase() })) }
 

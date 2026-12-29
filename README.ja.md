@@ -16,9 +16,9 @@
 
 ---
 
-Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します。プログラムはスマホのCPUで直接動き、カーネルの役目はDroidmonyのランタイムが引き受けます。Pura 70 Pro+のHarmonyOSに加えて、MateBook ProのデスクトップHarmonyOSも動きます。
+Droidmony-NEXT（[NarYuki/Droidmony](https://github.com/NarYuki/Droidmony) ベース）は、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します。プログラムはスマホのCPUで直接動き、カーネルの役目はランタイムが引き受けます。Pura 70 Pro+のHarmonyOSに加えて、MateBook ProのデスクトップHarmonyOSも動きます。
 
-> **開発中です。** 動かない機能や表示の不具合が残っています。現状ではSnapdragon搭載スマホのみ対応しています。
+> **開発中です。** 動かない機能や表示の不具合が残っています。Qualcomm Snapdragon（Adreno）および新しい Arm Mali / Immortalis CSF 搭載スマホ（MediaTek Dimensity 9000〜9500 など）に対応しています。パッケージ名は `com.harmory.kun` で、上流版 `moe.n4tsu.ash` と共存できます。
 
 ## できること
 
@@ -34,7 +34,7 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 
 これから取り組みたいものです。順番は決めていません。協力も歓迎します。
 
-- **Adreno以外のGPU。** 描画ドライバーがQualcommのAdrenoにしか対応していないため、Mali、Immortalis、Xclipse、PowerVRを積んだスマホではまだ動きません。
+- **旧世代 Mali（Job Manager）・Xclipse・PowerVR GPU。** Droidmony の PanVK 同期ブリッジは Arm Mali CSF（Mali-G310/G610/G710 以降）を必要とします。旧 Job Manager 世代 Mali（G78/G77/G68/G57 以前）、Xclipse、PowerVR にはまだ対応していません。
 - **AppGalleryからのダウンロード。** HUAWEIの実機だけが持つ証明書を求められるため、使えません。HUAWEI IDのログインはできます。アプリは `.hap` ファイルをDroidmonyからインストールできます。
 - **通話とSMS。** SIMの状態は表示されますが、HarmonyOSから電話やSMSは使えません。
 - **Bluetooth、NFC、位置情報。**
@@ -51,13 +51,13 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 
 HarmonyOSのプロセスは、1つずつがアプリの中の普通のLinuxプロセスとして動きます。Androidのカーネルに無い機能や、アプリには許されないシステムコールは、Droidmonyのランタイムが代わりに処理します。
 
-描画はMesaのTurnipドライバにHarmonyOS用の層を重ねて、スマホのGPUに渡します。画面、タッチ、音、動画、カメラ、Wi-Fi、SIMは専用のドライバがAndroidにつなぎます。
+描画は Mesa の Turnip（Adreno）または PanVK（Mali/Immortalis CSF）ドライバに HarmonyOS 用の層を重ねて、スマホの GPU に渡します。画面、タッチ、音、動画、カメラ、Wi-Fi、SIM は専用のドライバが Android につなぎます。
 
 詳しくは [docs/how-it-works.md](docs/how-it-works.md)（英語）へ。
 
 ## はじめかた
 
-1. [リリース](https://github.com/NarYuki/Droidmony/releases/latest)からAPKをダウンロードして、インストールします。[自分でビルド](docs/building.md)することもできます。
+1. [リリース](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/releases/latest)からAPKをダウンロードして、インストールします。[自分でビルド](docs/building.md)することもできます。
 2. Droidmonyを開き、初回セットアップで電池とプロセス数の制限を外します。HarmonyOSは100個以上のプロセスを使います。
 3. コンテナを作ります。ファームウェアはアプリがHUAWEIのサーバーからダウンロードします（7GB、デスクトップは12GB）。手持ちのアップデートファイルも使えます。
 4. 起動して、初期設定を進めます。
@@ -66,7 +66,7 @@ Android 12以降、カーネル4.19以上が必要です。コンテナの作成
 
 ## 参加する
 
-不具合、要望、スマホでの動作報告は[issue](https://github.com/NarYuki/Droidmony/issues/new/choose)へ、質問は[Discussions](https://github.com/NarYuki/Droidmony/discussions)へお願いします。プルリクエストの送り方は[CONTRIBUTING.ja.md](CONTRIBUTING.ja.md)にあります。アプリの翻訳も受け付けています（[翻訳のしかた](docs/translating.ja.md)）。脆弱性は[非公開で報告](SECURITY.md#セキュリティ)してください。
+不具合、要望、スマホでの動作報告は[issue](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues/new/choose)へ、質問は[Discussions](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions)へお願いします。プルリクエストの送り方は[CONTRIBUTING.ja.md](CONTRIBUTING.ja.md)にあります。アプリの翻訳も受け付けています（[翻訳のしかた](docs/translating.ja.md)）。脆弱性は[非公開で報告](SECURITY.md#セキュリティ)してください。
 
 ## 権利表記
 
@@ -80,4 +80,4 @@ Droidmonyは独立したプロジェクトで、HuaweiやGoogleとは関係あ�
 
 ## 謝辞
 
-Droidmonyは[iDroid](https://github.com/tiann/iDroid)に着想を得ました。心から感謝いたします。
+Droidmony-NEXTはNarYuki氏による[Droidmony](https://github.com/NarYuki/Droidmony)をベースとしており、同プロジェクトは[iDroid](https://github.com/tiann/iDroid)に着想を得ています。関係者の皆様に心から感謝いたします。

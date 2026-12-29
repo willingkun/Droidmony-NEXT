@@ -71,7 +71,7 @@ for name in sorted(listed - set(english)): wrong('app/src/main/assets/licenses/l
 
 ask = sys.argv[1] if len(sys.argv) > 1 else None; all_ = set(english) - fixed; found = False
 for file in sorted(glob.glob(RES + 'values-*/strings.xml')):
-    code_ = file.split('/')[-2][len('values-'):]
+    code_ = os.path.basename(os.path.dirname(file))[len('values-'):]
     if not re.fullmatch(r'[a-z]{2,3}(-r[A-Z]{2})?|b\+[a-z]{2,3}(\+[A-Za-z0-9]+)*', code_): wrong(file, 'folder', 'no language Android knows; examples: values-ko, values-pt-rBR')
     texts = language(file, english, fixed)
     if texts is None: continue

@@ -15,13 +15,13 @@
     <string name="requirements">動作要件</string>
     <string name="what_it_takes_to_run">HarmonyOSを動かすために必要な条件です。</string>
     <string name="chip">チップ</string>
-    <string name="needs_snapdragon">%1$s（必要: Snapdragon）</string>
+    <string name="needs_adreno_or_mali">%1$s（必要: AdrenoかMaliのGPU）</string>
     <string name="needs_12_or_newer">%1$s（必要: 12以上）</string>
     <string name="kernel">カーネル</string>
     <string name="needs_4_19_or_newer">%1$s（必要: 4.19以上）</string>
     <string name="free_space">空き容量</string>
     <string name="needs">%1$s（必要: %2$s以上）</string>
-    <string name="only_snapdragon_phones_are_supported">現状ではSnapdragon搭載スマホのみ対応しています。ほかのチップではHarmonyOSの画面を表示できません。</string>
+    <string name="only_adreno_and_mali_are_supported">HarmonyOSの画面を表示できるのは、Adreno（Snapdragon）と、Mali-G310・G610・G710以降のMali・ImmortalisのGPUだけです。</string>
     <string name="linux_4_19_or_newer">カーネル4.19以上が必要です。</string>
     <string name="creating_a_container_takes_make">コンテナの作成には%1$sの空きが必要です。先に空きを増やしてください。</string>
     <string name="lift_the_battery_limit">電池の制限を外す</string>
@@ -554,7 +554,8 @@
     <string name="source_code">ソースコード</string>
     <string name="license_droidmony">Droidmonyは、GNU Affero General Public License v3.0のもとで公開しているオープンソースソフトウェアです。ライセンスの条件に従って、自由に使用、改変、再配布できます。動作についての保証はありません。</string>
     <string name="licenses_inside_the_app">アプリに含まれるもの</string>
-    <string name="license_mesa">HarmonyOSの画面をGPUで描画するドライバです。Turnip、zink、EGL、OpenGL ESを、Droidmony用に変更して使っています。</string>
+    <string name="license_mesa">HarmonyOSの画面をGPUで描画するドライバです。Turnip、PanVK、zink、EGL、OpenGL ESを、Droidmony用に変更して使っています。</string>
+    <string name="license_panvk_kbase">Mali GPUを積んだスマホのカーネルドライバで、MesaのPanVKを動かすためのパッチです。</string>
     <string name="license_openharmony_huks">HarmonyOSの鍵を保管する部品です。Droidmony用に変更して使っています。</string>
     <string name="license_openharmony_drivers_peripheral">PINとユーザー認証を処理する部品です。Droidmony用に変更して使っています。</string>
     <string name="license_openharmony_drivers_interface">HarmonyOSがドライバを呼び出す方法の定義です。音声ドライバのヘッダーも使っています。</string>

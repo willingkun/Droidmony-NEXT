@@ -1,7 +1,7 @@
 // The system calls that must not reach Android's kernel as they are: paths, identity, mounts, programs, signals.
 #include "arena.h"
 // ---- paths ---- HarmonyOS' "/" is the folder ROOT. Its own absolute links were made relative when it was unpacked, so the kernel follows them.
-static const char*const realdev[]={"null","zero","full","random","urandom","tty","ptmx","fd","stdin","stdout","stderr","kgsl-3d0","dma_heap","dma_heap/system",0};
+static const char*const realdev[]={"null","zero","full","random","urandom","tty","ptmx","fd","stdin","stdout","stderr","kgsl-3d0","mali0","dma_heap","dma_heap/system","dma_heap/system-uncached",0};
 // the kernel may know ROOT by another name (an app's /data/user/0/X is /data/data/X): its answers have that one
 static char kroot[256]; static int kl;
 // A device can use the system files of another one: its root then has links to folders there, and root/../base is a link to that other root. The kernel follows the links by itself;
@@ -36,7 +36,12 @@ static int tr(const char*g,Path&o,bool wr=false){ o.p=g; if(!g||g[0]!='/')return
   while(g[0]=='/'&&g[1]=='/')g++; char nb[560]; if(ns&&!((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))){ if(int e=ns_path(g,nb,560))return e; g=nb; }
   char gb[560]; if(have_gm()&&g_map(&A->gm,g,gb,560))g=gb;
   bool real=false; if(pre(g,"/proc")&&(!g[5]||g[5]=='/'))real=true; else if(pre(g,"/dev/")){ for(int i=0;realdev[i];i++)if(eq(g+5,realdev[i]))real=true; if(pre(g+5,"pts")&&(!g[8]||g[8]=='/'))real=true; } else if(pre(g,"/sys/devices/system/cpu"))real=true; else if((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))real=true; // an answer of the kernel given back to it
-  if(real&&g[1]=='p'&&g[5]=='/'){ if(g[6]=='1'&&(g[7]=='/'||!g[7])&&arena_have()&&A->init_pid){ memcpy(o.b,"/proc/",6); char*w=num(o.b+6,A->init_pid); if(strlen(g)>400)return -ENAMETOOLONG; memcpy(w,g+7,strlen(g+7)+1); o.p=o.b; return 0; }
+  if(real&&g[1]=='p'&&g[5]=='/'){
+    // 封堵 /proc/<self|thread-self|pid>/root 穿透宿主机根文件系统（S-01）：重写回容器根再递归映射
+    const char*q=g+6;
+    if(pre(q,"self/"))q+=5; else if(pre(q,"thread-self/"))q+=12; else if(digit(*q)){ while(digit(*q))q++; if(*q=='/')q++; else q=nullptr; } else q=nullptr;
+    if(q&&pre(q,"root")&&(!q[4]||q[4]=='/'))return tr(q[4]?q+4:"/",o,wr);
+    if(g[6]=='1'&&(g[7]=='/'||!g[7])&&arena_have()&&A->init_pid){ memcpy(o.b,"/proc/",6); char*w=num(o.b+6,A->init_pid); if(strlen(g)>400)return -ENAMETOOLONG; memcpy(w,g+7,strlen(g+7)+1); o.p=o.b; return 0; }
     if(!digit(g[6])&&!pre(g+6,"self")&&!pre(g+6,"thread-self")){ if(strlen(g)+rootlen+8>560)return -ENAMETOOLONG; memcpy(o.b,root,rootlen); memcpy(o.b+rootlen,"/.fake",6); memcpy(o.b+rootlen+6,g,strlen(g)+1); if(wr||!sc(N_faccessat,-100,(u64)o.b,0)){ o.p=o.b; return 0; } } }   // our own version of a file of /proc, if there is one; nothing is ever written to the real ones
   int l=strlen(g),r=real?0:rootlen; if(l+r+1>560)return -ENAMETOOLONG; memcpy(o.b,root,r); memcpy(o.b+r,g,l+1); o.p=o.b; return 0; }
 static i64 strip(char*b,i64 n,const char*r,int l){ if(l<=0||n<l||memcmp(b,r,l)||(n>l&&b[l]!='/'))return -1; if(n==l){ b[0]='/'; return 1; } n-=l; for(i64 i=0;i<n;i++){ b[i]=b[i+l]; asm volatile(""); } return n; }
@@ -60,6 +65,10 @@ static u32 real_uid(){ if(myuid==~0u)myuid=(u32)sc(N_getuid); return myuid; }
 struct St{ u64 dev,ino; u32 mode,nlink,uid,gid; u64 rdev; };
 // a pipe with the sticky bit is an input device: the app writes the events into it (see dev.cc); its number is in the lowest bits
 static i64 own(i64 r,u64 st){ if(r==0&&st){ St*s=(St*)st; if((s->mode&0171000)==0011000){ s->rdev=13<<8|(64+(s->mode&7)); s->mode=020660; } if(s->uid==real_uid()){ s->uid=0; s->gid=0; } } return r; }
+// 为 /memfd:ashmem 和 anon_inode:sync_file 补齐字符设备属性，同时覆盖 fstat(80)、newfstatat(79, AT_EMPTY_PATH) 与 statx(291, AT_EMPTY_PATH)
+static void fd_link_kind(u64 fd,int&kind){ char l[48]="/proc/self/fd/",t[24]; char*w=l+14; int k=0; u64 v=fd; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; *w=0; char g[32]; i64 n=sc(78,-100,(u64)l,(u64)g,31); g[n>0?n:0]=0; kind=pre(g,"/memfd:ashmem")?1:eq(g,"anon_inode:sync_file")?2:0; }
+static i64 fix_fd_stat(u64 fd,i64 r,u64 st){ St*s=(St*)st; if(!r&&s&&((!s->nlink&&(s->mode&0170000)==0100000)||!(s->mode&0170000))){ int kind=0; fd_link_kind(fd,kind); if(kind==1){ s->mode=020666; s->rdev=10<<8|58; } else if(kind==2){ s->mode=(s->mode&07777)|0020000; } } return r; }
+static i64 fix_fd_statx(u64 fd,i64 r,u64 stx){ if(!r&&stx){ u32 nlink=*(u32*)(stx+16); u16*mode=(u16*)(stx+28); if((!nlink&&(*mode&0170000)==0100000)||!(*mode&0170000)){ int kind=0; fd_link_kind(fd,kind); if(kind==1){ *mode=020666; *(u32*)(stx+128)=10; *(u32*)(stx+132)=58; } else if(kind==2){ *mode=(u16)((*mode&07777)|0020000); } } } return r; }
 // ---- sockets ---- Android lets an app make no socket files outside its own folder and names may be only 108 long: a path becomes a name
 // without a file ("abstract"), and an ordinary file stands where the socket would be, for chmod, access and unlink.
 struct Sun{ u16 fam; char p[108]; };
@@ -108,7 +117,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 53:{ Path p1; if(int e=tr((const char*)x[1],p1,true))return e; return sc(53,x[0],(u64)p1.p,x[2]); } case 34: case 35:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2]); return pre(p1.p,root)&&pre(p1.p+rootlen,"/dev/")?group(nr,p1.p,x[2],r):r; } case 48:{ P(1); return sc(48,x[0],(u64)p1.p,x[2]); }
   case 439:{ P(1); return sc(nr,x[0],(u64)p1.p,x[2],x[3]); }
   case 85:{ u64 c=x[0]; if(c==8||c>11)c=0; else if(c==9)c=7; if(x[0]>9)say("msh: clock %d\n",x[0]); return sc(85,c,x[1]); } // clocks that wake the phone from sleep: Android gives them only to the system, so they run without waking
-  case 88: case 291:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2],x[3],x[4]); if(nr==291&&!r)((u64*)x[4])[7]|=0x100000; return r; } // the file system says it can seal files (see dev_ioctl)
+  case 88: case 291:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2],x[3],x[4]); if(nr==291&&!r){ ((u64*)x[4])[7]|=0x100000; if((x[2]&0x1000)&&p1.p&&!p1.p[0])fix_fd_statx(x[0],r,x[4]); } return r; } // the file system says it can seal files (see dev_ioctl)
   case 54:{ P(1); return sc(N_faccessat,x[0],(u64)p1.p,0); } case 55: return 0; case 52: return sc(52,x[0],x[1]);
   case 36:{ P(0); P(2); return sc(36,(u64)p0.p,x[1],(u64)p2.p); }
   case 37: case 38: case 276:{ P(1); P(3); return sc(nr,x[0],(u64)p1.p,x[2],(u64)p3.p,x[4]); }
@@ -119,7 +128,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
     if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; return sc(56,x[0],(u64)p1.p,x[2],x[3]); }
   case 437:{ P(1); return sc(437,x[0],(u64)p1.p,x[2],x[3]); }
   case 78:{ const char*g=(const char*)x[1]; if(eq(g,"/proc/self/exe")){ extern const char*prog; u64 l=strlen(prog); if(l>x[3])l=x[3]; memcpy((void*)x[2],prog,l); return l; } P(1); i64 r=sc(78,x[0],(u64)p1.p,x[2],x[3]); return r>0?back((char*)x[2],r):r; }
-  case 79:{ P(1); return own(sc(79,x[0],(u64)p1.p,x[2],x[3]),x[2]); } case 80:{ i64 r=own(sc(80,x[0],x[1]),x[1]); St*s=(St*)x[1]; if(!r&&s&&!s->nlink&&(s->mode&0170000)==0100000){ char l[48]="/proc/self/fd/",t[24]; char*w=l+14; int k=0; u64 v=x[0]; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; *w=0; char g[32]; i64 n=sc(78,-100,(u64)l,(u64)g,31); g[n>0?n:0]=0; if(pre(g,"/memfd:ashmem")){ s->mode=020666; s->rdev=10<<8|58; } } return r; } // libutils only takes /dev/ashmem for what it is if it is a device
+  case 79:{ P(1); i64 r=own(sc(79,x[0],(u64)p1.p,x[2],x[3]),x[2]); return (x[3]&0x1000)&&p1.p&&!p1.p[0]?fix_fd_stat(x[0],r,x[2]):r; } case 80: return fix_fd_stat(x[0],own(sc(80,x[0],x[1]),x[1]),x[1]); // libutils only takes /dev/ashmem for what it is if it is a device; anon_inode:sync_file needs S_IFCHR for OHOS sync checks
   case 72: case 73: case 22: case 133: case 137:{ int i=nr==133?0:nr==137?0:nr==72?5:nr==73?3:4; if(nr==72){ u64*q=(u64*)x[5]; if(!q||!q[0])return sc(72,x[0],x[1],x[2],x[3],x[4],x[5]); u64 m=*(u64*)q[0]&~(1ul<<30); u64 n[2]={(u64)&m,q[1]}; return sc(72,x[0],x[1],x[2],x[3],x[4],(u64)n); } if(!x[i])return sc(nr,x[0],x[1],x[2],x[3],x[4],x[5]); u64 m=*(u64*)x[i]&~(nr==137?0ul:1ul<<30); u64 y[6]={x[0],x[1],x[2],x[3],x[4],x[5]}; y[i]=(u64)&m; return sc(nr,y[0],y[1],y[2],y[3],y[4],y[5]); }
   case 134:{ if(x[0]==31){ if(x[2])memset((void*)x[2],0,32); return 0; } if(!x[1])return sc(134,x[0],0,x[2],x[3]); u64 a[4]; memcpy(a,(void*)x[1],32); a[3]&=~(1ul<<30); return sc(134,x[0],(u64)a,x[2],x[3]); }
   case 135:{ if(!x[1])return sc(135,x[0],0,x[2],x[3]); u64 m=*(u64*)x[1]; if(x[0]!=1)m&=~(1ul<<30); return sc(135,x[0],(u64)&m,x[2],x[3]); }

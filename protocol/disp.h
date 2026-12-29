@@ -5,7 +5,9 @@ typedef __UINT64_TYPE__ u64; typedef __INT64_TYPE__ i64_; typedef __UINT32_TYPE_
 enum { D_ALLOC=1, D_FREE, D_DISPLAY, D_SHOW, D_HELLO, D_VSYNC, D_DONE, D_AUDIO, D_VIDEO, D_POWER, D_CAMERA, D_MIC, D_PLAIN };  // D_CAMERA: from then on only CMsg (cam.h)
 //  // D_POWER n: 0 HarmonyOS' screen is on, else off
 // D_PLAIN size: memory of so many bytes for a picture that is never shown -> its file. Asked for where the phone has no /dev/dma_heap (kernels before 5.10, which had ION); it lives as long as its files.
-enum { D_MAXL=12, D_META=8192 };
+enum { D_MAXL=12, D_META=8192, D_META_ALIGN=65536, D_VK_DISPLAY_MARK=1000999001 };
+// 元数据偏移统一按 64 KiB 对齐，同时兼容 4 KiB / 16 KiB / 64 KiB 页内核的 mmap 对齐约束
+static inline u64 d_meta_off(u64 size){ return (size+D_META_ALIGN-1)&~(u64)(D_META_ALIGN-1); }
 struct DLayer { u64 ino; int dst[4],crop[4]; float alpha; u32 fmt,flags,color; int fence; float over; };  // flags 1: plain colour, 2: opaque; fence: index of its file or -1; over: how much brighter than an ordinary white the picture's own white is (HDR), 0 or 1: not at all
 struct DMsg { u32 type,n; u64 seq; int w,h,hz,dpi; u32 fmt,stride; u64 usage,size; DLayer l[D_MAXL]; };
 #define D_HEAD (__builtin_offsetof(DMsg,l))

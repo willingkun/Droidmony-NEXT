@@ -4,31 +4,10 @@
 #   MESA=GIT_CHECKOUT sh drivers/mesa/mesa.sh       (Mesa 27.0.0-devel, commit 3942883ac0861246d0e275082177530b51612afc)
 # Needed: meson, ninja, bison, flex, python3 with mako and pyyaml, Rust's rust-lld, and the headers (tools/sysroot.sh)
 set -e; cd "$(dirname "$0")"; H=$PWD; R=$(cd "$H/../.." && pwd); cd "$R"; . tools/env.sh; cd "$H"; S=$(cd "$SYSROOT" && pwd); W=${MESA_BUILD:-$(cd "$R" && mkdir -p build/mesa && cd build/mesa && pwd)}; COMMIT=3942883ac0861246d0e275082177530b51612afc
-OC=$(dirname "$LLD")/rust-objcopy; mkdir -p "$W/bin" "$W/lib"; ln -sf "$LLD" "$W/bin/ld.lld"; cp "$H/gnuar" "$W/bin/"; chmod 755 "$W/bin/gnuar"
-CXXDIR=$(ls -d "$S"/include/c++/* | head -1); CXXARCH=$(dirname "$(ls -d "$CXXDIR"/*/bits/c++config.h | head -1)"); CXXARCH=$(dirname "$CXXARCH")
+EXT=; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXT=.exe;; esac
+OC=${OBJCOPY:-$(dirname "$LLD")/rust-objcopy}; [ -x "$OC" ] || OC=$(command -v llvm-objcopy || command -v objcopy); mkdir -p "$W/bin" "$W/lib"; ln -sf "${LLD:-$(command -v ld.lld)}" "$W/bin/ld.lld$EXT"; cp "$H/gnuar" "$W/bin/"; chmod 755 "$W/bin/gnuar"
 if [ ! -d "$W/mesa" ]; then [ -n "$MESA" ] || { echo "MESA= names a git checkout of Mesa"; exit 1; }; mkdir "$W/mesa.new"; git -C "$MESA" archive $COMMIT | tar -xf - -C "$W/mesa.new"; patch -s -p1 -d "$W/mesa.new" < "$H/mesa.patch"; mv "$W/mesa.new" "$W/mesa"; fi
-C="'-nostdinc','-isystem','$S/cl','-isystem','$S/include','-mno-outline-atomics','-D_GNU_SOURCE','-Wno-everything','-DMSH_OHOS','-DVK_USE_PLATFORM_OHOS'"; X="'-nostdinc','-nostdinc++','-isystem','$CXXDIR','-isystem','$CXXARCH','-isystem','$S/cl','-isystem','$S/include','-mno-outline-atomics','-D_GNU_SOURCE','-Wno-everything','-DMSH_OHOS','-DVK_USE_PLATFORM_OHOS'"
-L="'-nostdlib','--ld-path=$W/bin/ld.lld','-L$W/lib','-L$S/lib','-lcxxshim','-lcxxgl','-lc','-Wl,-z,max-page-size=16384','-Wl,--undefined-version','-Wl,--build-id=sha1','-Wl,--error-limit=0'"
-cat > "$W/cross.ini" <<I
-[binaries]
-c = ['/usr/bin/clang','-target','aarch64-linux-musl']
-cpp = ['/usr/bin/clang++','-target','aarch64-linux-musl']
-ar = '$W/bin/gnuar'
-strip = '$OC'
-pkg-config = 'false'
-[built-in options]
-c_args = [$C]
-cpp_args = [$X]
-c_link_args = [$L]
-cpp_link_args = [$L]
-[host_machine]
-system = 'linux'
-cpu_family = 'aarch64'
-cpu = 'armv8'
-endian = 'little'
-I
-# the few functions of the C++ library the driver needs, so that it depends on nothing but HarmonyOS' C library
-for x in cxx:cxxshim cxx_gl:cxxgl; do clang++ -target aarch64-linux-musl -nostdinc -nostdinc++ -isystem "$CXXDIR" -isystem "$CXXARCH" -isystem "$S/cl" -isystem "$S/include" -mno-outline-atomics -O2 -fPIC -fno-exceptions -fno-rtti -fvisibility=hidden -std=c++20 -Wno-everything -D_GNU_SOURCE -c "$H/${x%:*}.cc" -o "$W/lib/${x%:*}.o"; "$W/bin/gnuar" csr "$W/lib/lib${x#*:}.a" "$W/lib/${x%:*}.o"; done
+CROSS_PKG=false; CROSS_PKGDIR=/nonexistent; . "$H/cross.sh"
 setup() { d=$1; shift; [ -f "$W/$d/build.ninja" ] || meson setup "$W/$d" "$W/mesa" --cross-file "$W/cross.ini" --wrap-mode=nodownload -Dbuildtype=release -Db_ndebug=true -Dplatforms= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dopengl=false -Dglx=disabled -Dgbm=disabled -Dglvnd=disabled -Dllvm=disabled -Dshader-cache=enabled -Dshader-cache-max-size=256M -Dzstd=disabled -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled -Dlibunwind=disabled -Dvalgrind=disabled -Dbuild-tests=false -Dvideo-codecs= -Dtools= -Dvulkan-icd-dir=x "$@" > "$W/setup.log" 2>&1 || { tail -5 "$W/setup.log"; exit 1; }; }
 make() { d=$1; shift; ninja -C "$W/$d" "$@" > "$W/link.log" 2>&1 || { grep -E 'error|FAILED' "$W/link.log" | head; exit 1; }; }
 O=$R/build; mkdir -p "$O/gles"

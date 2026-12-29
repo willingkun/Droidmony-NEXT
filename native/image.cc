@@ -60,22 +60,33 @@ static bool node(const Image&i,u64 n,Node&o){ return i.ext?x_node(i,n,o):e_node(
 static bool data(Job&j,const Node&n,Out&o){ return j.im.ext?x_data(j,n,o):e_data(j,n,o); }
 
 // ---- the tree ----
+// 逐级持有真实已验证目录 fd（openat + O_NOFOLLOW | O_DIRECTORY），禁止同名符号链接目录逃逸及越界 chmod（S-02）
 static bool fine(const char*s,int n){ if(n<1||n>255||n==1&&s[0]=='.'||n==2&&s[0]=='.'&&s[1]=='.')return false; for(int k=0;k<n;k++)if(s[k]=='/'||!s[k])return false; return true; }
-static bool folder(Job&j,u64 nid,char*path,int len,char*in,int il,int depth);
-static bool entry(Job&j,u64 nid,const char*s,int sl,char*path,int len,char*in,int il,int depth){ if(!fine(s,sl))BAD("a name that can not be"); if(len+sl+2>1000||il+sl+2>1000)BAD("a path that is too long"); path[len]='/'; memcpy(path+len+1,s,sl); int l=len+1+sl; path[l]=0; in[il]='/'; memcpy(in+il+1,s,sl); int m=il+1+sl; in[m]=0;
+// 检查相对符号链接目标在当前目录深度下不会解析逃逸出解包根
+static bool link_inside(const char*w,int depth){ int cur=depth; const char*p=w; while(*p){ while(*p=='/')p++; const char*e=p; while(*e&&*e!='/')e++; int l=(int)(e-p); if(l==2&&p[0]=='.'&&p[1]=='.'){ if(--cur<0)return false; } else if(l&&!(l==1&&p[0]=='.'))cur++; p=e; } return true; }
+static bool folder(Job&j,u64 nid,int dirfd,char*path,int len,char*in,int il,int depth);
+static bool entry(Job&j,u64 nid,int parentfd,const char*s,int sl,char*path,int len,char*in,int il,int depth){ if(!fine(s,sl))BAD("a name that can not be"); if(len+sl+2>1000||il+sl+2>1000)BAD("a path that is too long"); char name[256]; memcpy(name,s,sl); name[sl]=0; path[len]='/'; memcpy(path+len+1,s,sl); int l=len+1+sl; path[l]=0; in[il]='/'; memcpy(in+il+1,s,sl); int m=il+1+sl; in[m]=0;
   for(const char*k=j.skip;*k;k+=strlen(k)+1)if(!strcmp(k,in))return true; Node n; if(!node(j.im,nid,n))BAD("%s: no description",in); u32 t=n.mode&0170000;
-  if(t==040000)return folder(j,nid,path,l,in,m,depth+1); j.files++; if(!j.tell(j.arg,j.bytes,in))BAD("stopped");
+  if(t==040000){
+    if(mkdirat(parentfd,name,0700)&&errno!=EEXIST)BAD("%s: %s",in,strerror(errno));
+    int subfd=openat(parentfd,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(subfd<0)BAD("%s: not a real folder (%s)",in,strerror(errno));
+    bool ok=folder(j,nid,subfd,path,l,in,m,depth+1);
+    close(subfd); return ok;
+  }
+  j.files++; if(!j.tell(j.arg,j.bytes,in))BAD("stopped");
   if(t==0120000){ char to[4100],rel[4600]; if(n.size>4096)BAD("%s: a link that is too long",in); Out o{-1,(u8*)to,4096,0}; if(!data(j,n,o))return false; to[o.len]=0; const char*w=to; if(to[0]=='/'){ // links from the top would leave HarmonyOS' folder: the same place, told from here
       int q=0; for(const char*c=in+1;*c;c++)if(*c=='/'){ if(q>300)break; memcpy(rel+q,"../",3); q+=3; } const char*c=to; while(*c=='/')c++; snprintf(rel+q,sizeof rel-q,"%s",*c?c:"."); w=rel; }
-    unlink(path); if(symlink(w,path))BAD("%s: %s",in,strerror(errno)); return true; }
-  if(t!=0100000)return true; if(n.links>1){ for(int k=0;k<j.nseen;k++)if(j.seen[k].nid==nid){ unlink(path); if(!link(j.seen[k].path,path))return true; break; } } // where Android allows no second name, it becomes a second file
-  int f=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600); if(f<0)BAD("%s: %s",in,strerror(errno)); Out o{f,nullptr,0,0}; bool ok=data(j,n,o); if(ok&&o.len!=n.size){ snprintf(j.err,sizeof j.err,"%s: %llu bytes instead of %llu",in,(unsigned long long)o.len,(unsigned long long)n.size); ok=false; } fchmod(f,(n.mode&0777)|0600); if(close(f)&&ok){ snprintf(j.err,sizeof j.err,"%s: %s",in,strerror(errno)); ok=false; } if(!ok){ char e[200]; snprintf(e,sizeof e,"%.100s: %.90s",in,j.err); if(!strstr(j.err,in))strcpy(j.err,e); return false; } j.bytes+=n.size;
+    else if(!link_inside(to,depth))BAD("%s: link escapes root",in);
+    unlinkat(parentfd,name,0); if(symlinkat(w,parentfd,name))BAD("%s: %s",in,strerror(errno)); return true; }
+  if(t!=0100000)return true; if(n.links>1){ for(int k=0;k<j.nseen;k++)if(j.seen[k].nid==nid){ unlinkat(parentfd,name,0); if(!linkat(AT_FDCWD,j.seen[k].path,parentfd,name,0))return true; break; } } // where Android allows no second name, it becomes a second file
+  int f=openat(parentfd,name,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600); if(f<0)BAD("%s: %s",in,strerror(errno)); Out o{f,nullptr,0,0}; bool ok=data(j,n,o); if(ok&&o.len!=n.size){ snprintf(j.err,sizeof j.err,"%s: %llu bytes instead of %llu",in,(unsigned long long)o.len,(unsigned long long)n.size); ok=false; } fchmod(f,(n.mode&0777)|0600); if(close(f)&&ok){ snprintf(j.err,sizeof j.err,"%s: %s",in,strerror(errno)); ok=false; } if(!ok){ char e[200]; snprintf(e,sizeof e,"%.100s: %.90s",in,j.err); if(!strstr(j.err,in))strcpy(j.err,e); return false; } j.bytes+=n.size;
   if(n.links>1){ if(j.nseen==j.cseen){ j.cseen=j.cseen*2+64; j.seen=(Job::Seen*)realloc(j.seen,j.cseen*sizeof *j.seen); } j.seen[j.nseen++]={nid,strdup(path)}; } return true; }
-static bool folder(Job&j,u64 nid,char*path,int len,char*in,int il,int depth){ if(depth>40)BAD("folders without end"); Node n; if(!node(j.im,nid,n)||(n.mode&0170000)!=040000||n.size>64<<20)BAD("%s: not a folder",in); if(mkdir(path,0700)&&errno!=EEXIST)BAD("%s: %s",in,strerror(errno)); u8*b=(u8*)malloc(n.size+1); Out o{-1,b,n.size,0}; bool ok=data(j,n,o); u32 bs=j.im.bs;
-  for(u64 at=0;ok&&at<o.len;at+=bs){ u8*p=b+at; u32 room=o.len-at<bs?o.len-at:bs; if(j.im.ext){ for(u32 q=0;q+8<=room;){ u32 no; u16 rl; memcpy(&no,p+q,4); memcpy(&rl,p+q+4,2); u8 nl=p[q+6]; if(rl<8||q+rl>room||nl+8u>rl)break; if(no&&!(nl==1&&p[q+8]=='.')&&!(nl==2&&p[q+8]=='.'&&p[q+9]=='.')&&!(ok=entry(j,no,(char*)p+q+8,nl,path,len,in,il,depth)))break; q+=rl; } continue; }
+static bool folder(Job&j,u64 nid,int dirfd,char*path,int len,char*in,int il,int depth){ if(depth>40)BAD("folders without end"); Node n; if(!node(j.im,nid,n)||(n.mode&0170000)!=040000||n.size>64<<20)BAD("%s: not a folder",in); u8*b=(u8*)malloc(n.size+1); Out o{-1,b,n.size,0}; bool ok=data(j,n,o); u32 bs=j.im.bs;
+  for(u64 at=0;ok&&at<o.len;at+=bs){ u8*p=b+at; u32 room=o.len-at<bs?o.len-at:bs; if(j.im.ext){ for(u32 q=0;q+8<=room;){ u32 no; u16 rl; memcpy(&no,p+q,4); memcpy(&rl,p+q+4,2); u8 nl=p[q+6]; if(rl<8||q+rl>room||nl+8u>rl)break; if(no&&!(nl==1&&p[q+8]=='.')&&!(nl==2&&p[q+8]=='.'&&p[q+9]=='.')&&!(ok=entry(j,no,dirfd,(char*)p+q+8,nl,path,len,in,il,depth)))break; q+=rl; } continue; }
     u16 fo; if(room<12){ ok=false; break; } memcpy(&fo,p+8,2); u32 c=fo/12; if(!c||fo>room){ ok=false; snprintf(j.err,sizeof j.err,"%s: a damaged folder",in); break; }
-    for(u32 k=0;k<c;k++){ u64 id; u16 no,nx; memcpy(&id,p+12*k,8); memcpy(&no,p+12*k+8,2); if(k+1<c)memcpy(&nx,p+12*k+20,2); else nx=room; if(no>=nx||nx>room){ ok=false; snprintf(j.err,sizeof j.err,"%s: a damaged folder",in); break; } int nl=strnlen((char*)p+no,nx-no); if(nl==1&&p[no]=='.'||nl==2&&p[no]=='.'&&p[no+1]=='.')continue; if(!(ok=entry(j,id,(char*)p+no,nl,path,len,in,il,depth)))break; } }
-  free(b); path[len]=0; in[il]=0; chmod(path,(n.mode&0777)|0700); return ok; }
+    for(u32 k=0;k<c;k++){ u64 id; u16 no,nx; memcpy(&id,p+12*k,8); memcpy(&no,p+12*k+8,2); if(k+1<c)memcpy(&nx,p+12*k+20,2); else nx=room; if(no>=nx||nx>room){ ok=false; snprintf(j.err,sizeof j.err,"%s: a damaged folder",in); break; } int nl=strnlen((char*)p+no,nx-no); if(nl==1&&p[no]=='.'||nl==2&&p[no]=='.'&&p[no+1]=='.')continue; if(!(ok=entry(j,id,dirfd,(char*)p+no,nl,path,len,in,il,depth)))break; } }
+  free(b); path[len]=0; in[il]=0; fchmod(dirfd,(n.mode&0777)|0700); return ok; }
 
 /** `from`: the folder in the image to begin with ("" or "system"); `as`: where it lies in HarmonyOS ("", "/vendor"), which the links need; skip: paths in HarmonyOS, each ending with 0, one more 0 at the end. "" or what went wrong. */
 static void unpack(int fd,const char*from,const char*as,const char*out,const char*skip,bool (*tell)(void*,u64,const char*),void*arg,char*err,u64*bytes){ struct stat st; Job*jp=new Job{}; Job&j=*jp; j.skip=skip; j.tell=tell; j.arg=arg; Image&i=j.im;
@@ -88,7 +99,27 @@ static void unpack(int fd,const char*from,const char*as,const char*out,const cha
     if(*from){ // one folder of the image only
       Node n; node(i,root,n); u8*b=(u8*)malloc(n.size+1); Out o{-1,b,n.size,0}; ok=false; if(n.size<1<<20&&data(j,n,o)&&!i.ext)for(u64 at=0;at<o.len&&!ok;at+=4096){ u8*p=b+at; u32 room=o.len-at<4096?o.len-at:4096; u16 fo; memcpy(&fo,p+8,2); for(u32 k=0;k<fo/12u&&fo<=room;k++){ u64 id; u16 no; memcpy(&id,p+12*k,8); memcpy(&no,p+12*k+8,2); if(no<room&&strlen(from)<=room-no&&!strncmp((char*)p+no,from,strlen(from))&&(no+strlen(from)==room||!p[no+strlen(from)]||k+1<fo/12u&&[&]{ u16 q; memcpy(&q,p+12*k+20,2); return q==no+strlen(from); }())){ root=id; ok=true; break; } } } free(b);
       if(!ok)snprintf(j.err,sizeof j.err,"no folder %s",from); else { len+=snprintf(path+len,sizeof path-len,"/%s",from); il+=snprintf(in+il,sizeof in-il,"/%s",from); } }
-    if(ok){ for(char*q=path+strlen(out)+1;*q;q++)if(*q=='/'){ *q=0; mkdir(path,0700); *q='/'; } folder(j,root,path,len,in,il,0); } }
+    if(ok){
+      mkdir(out,0700);
+      int curfd=open(out,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+      int start_depth=0;
+      if(curfd<0){ snprintf(j.err,sizeof j.err,"%s: %s",out,strerror(errno)); ok=false; }
+      for(const char*q=path+strlen(out);ok&&*q;){
+        while(*q=='/')q++;
+        if(!*q)break;
+        const char*e=q; while(*e&&*e!='/')e++;
+        char comp[256]; int cl=(int)(e-q);
+        if(!fine(q,cl)){ snprintf(j.err,sizeof j.err,"invalid target component"); ok=false; break; }
+        memcpy(comp,q,cl); comp[cl]=0;
+        if(mkdirat(curfd,comp,0700)&&errno!=EEXIST){ snprintf(j.err,sizeof j.err,"%s: %s",comp,strerror(errno)); ok=false; break; }
+        int nxt=openat(curfd,comp,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        close(curfd); curfd=nxt;
+        if(curfd<0){ snprintf(j.err,sizeof j.err,"%s: not a real folder (%s)",comp,strerror(errno)); ok=false; break; }
+        start_depth++; q=e;
+      }
+      if(ok)folder(j,root,curfd,path,len,in,il,start_depth);
+      if(curfd>=0)close(curfd);
+    } }
   munmap((void*)i.d,i.n); strcpy(err,j.err); *bytes=j.bytes; for(int k=0;k<j.nseen;k++)free(j.seen[k].path); free(j.seen); delete jp; }
 
 #ifdef MAIN

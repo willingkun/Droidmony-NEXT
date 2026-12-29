@@ -16,9 +16,9 @@
 
 ---
 
-Droidmony可以在Android手机上启动HUAWEI原版的HarmonyOS 7。程序直接在手机的CPU上运行，内核的工作由Droidmony的运行时承担。除了Pura 70 Pro+的HarmonyOS，也可以运行MateBook Pro的桌面版HarmonyOS。
+Droidmony-NEXT（基于 [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony)）可以在Android手机上启动HUAWEI原版的HarmonyOS 7。程序直接在手机的CPU上运行，内核的工作由运行时承担。除了Pura 70 Pro+的HarmonyOS，也可以运行MateBook Pro的桌面版HarmonyOS。
 
-> **仍在开发中。** 部分功能还无法使用，显示也存在一些问题。目前仅支持搭载Snapdragon芯片的手机。
+> **仍在开发中。** 部分功能还无法使用，显示也存在一些问题。目前支持搭载 Snapdragon 芯片与新一代 Mali / Immortalis GPU（含联发科天玑 9000~9500 系列，见 [docs/mali.md](docs/mali.md)）的手机。本发行版采用独立包名 `com.harmory.kun`，可与上游 `moe.n4tsu.ash` 共存安装。
 
 ## 功能
 
@@ -34,7 +34,7 @@ Droidmony可以在Android手机上启动HUAWEI原版的HarmonyOS 7。程序直�
 
 以下是接下来想要实现的内容，没有固定的先后顺序，也欢迎参与。
 
-- **Adreno以外的GPU。** 图形驱动目前只支持Qualcomm的Adreno，因此搭载Mali、Immortalis、Xclipse或PowerVR的手机还无法运行HarmonyOS。
+- **Adreno 与新一代 Mali 以外的 GPU。** 搭载 Xclipse、PowerVR 以及旧款 Job Manager 架构 Mali（如 G57/G68/G77/G78）的手机暂无法直接运行。
 - **从AppGallery下载应用。** 它要求提供只有HUAWEI真机才有的证书，因此无法使用。HUAWEI ID可以登录，应用可以通过Droidmony安装 `.hap` 文件。
 - **通话和短信。** 可以显示SIM卡状态，但无法在HarmonyOS中打电话或收发短信。
 - **蓝牙、NFC和定位。**
@@ -51,13 +51,13 @@ Droidmony可以在Android手机上启动HUAWEI原版的HarmonyOS 7。程序直�
 
 HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android内核没有的功能，以及应用无权使用的系统调用，都由Droidmony的运行时代为处理。
 
-图形部分使用Mesa的Turnip驱动，加上为HarmonyOS编写的适配层，交给手机的GPU绘制。画面、触摸、声音、视频、相机、Wi-Fi和SIM卡通过专用驱动与Android连接。
+图形部分使用 Mesa 的 Turnip 驱动（Adreno）或 PanVK 驱动（Mali / Immortalis），加上为 HarmonyOS 编写的适配层，交给手机的 GPU 绘制。画面、触摸、声音、视频、相机、Wi-Fi 和 SIM 卡通过专用驱动与 Android 连接。
 
 详情请参阅[docs/how-it-works.md](docs/how-it-works.md)（英文）。
 
 ## 开始使用
 
-1. 从[发布页面](https://github.com/NarYuki/Droidmony/releases/latest)下载APK并安装，也可以[自行构建](docs/building.zh.md)。
+1. 从[发布页面](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/releases/latest)下载APK并安装，也可以[自行构建](docs/building.zh.md)。
 2. 打开Droidmony，在初次设置中解除电池和进程数的限制。HarmonyOS会使用100多个进程。
 3. 创建容器。应用会从HUAWEI的服务器下载固件（7 GB，桌面版为12 GB），也可以使用已有的更新包。
 4. 启动容器，完成初始设置。
@@ -66,7 +66,7 @@ HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android�
 
 ## 参与项目
 
-问题、建议和机型测试结果请提交到[issue](https://github.com/NarYuki/Droidmony/issues/new/choose)，使用上的疑问请发到[Discussions](https://github.com/NarYuki/Droidmony/discussions)。提交Pull Request的方法见[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
+问题、建议和机型测试结果请提交到[issue](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues/new/choose)，使用上的疑问请发到[Discussions](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions)。提交Pull Request的方法见[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
 
 ## 权利声明
 
@@ -80,4 +80,4 @@ Droidmony是独立项目，与Huawei和Google没有关联。HarmonyOS、HUAWEI�
 
 ## 致谢
 
-Droidmony的灵感来自[iDroid](https://github.com/tiann/iDroid)，在此衷心感谢。
+Droidmony-NEXT 基于 NarYuki 的 [Droidmony](https://github.com/NarYuki/Droidmony) 开发，原项目灵感来自 [iDroid](https://github.com/tiann/iDroid)，在此向所有原作者致以衷心感谢。

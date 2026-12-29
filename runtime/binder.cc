@@ -148,9 +148,11 @@ static i64 token_ioctl(u32 c,u64 a){ Local*l=loc(); Thread*th=0; if(l->p[0]){ lo
   case 7: case 8:{ Pq*q=(Pq*)a; if(q->op>=2048)return -EINVAL; lock(A->l); Perm*p=*pslot(q->token); while(p&&p->token!=q->token)p=p->nx; i64 r=p?0:(c&255)==8?-ENODATA:0; if(p){ if((c&255)==7)r=p->bits[q->op/32]>>(q->op%32)&1; else if(q->yes)p->bits[q->op/32]|=1u<<(q->op%32); else p->bits[q->op/32]&=~(1u<<(q->op%32)); } unlock(A->l); return r; } } return -ENOTTY; }
 bool binder_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){ u32 ty=cmd>>8&255; if((ty=='A'||ty=='b')&&!arena_have())return false; if(ty=='A'){ u32 n=cmd&255; if(n<1||n>8)return false; r=token_ioctl(cmd,arg); return true; } if(ty!='b')return false;
   if(cmd==0x40086200||cmd==0x40046201||cmd==0x40086201||cmd==0xc0086202||cmd==0x40086203)return false;   // the same letter is used by the kernel's dma-bufs: sync, name, fences out and in
-  Local*l=loc(); int c=ctx_of(fd); if(c<0)return false; Proc*p=l->p[c]; lock(A->l); Thread*th=me(p); unlock(A->l); r=0;
+  // 必须先按真实 fstat 大小校验目标 fd 是本运行时的 binder memfd，再分发 switch，避免非 binder fd 撞上 'b' magic（如 Linux 6.12 扩展 dma-buf ioctl）被误吞
+  Local*l=loc(); int c=ctx_real((int)fd); if(c<0||!l->p[c])return false; Proc*p=l->p[c]; lock(A->l); Thread*th=me(p); unlock(A->l); r=0;
   switch(cmd&255){ case 1:{ Bwr*b=(Bwr*)arg; if(b->wsize>b->wdone)r=do_write(p,th,b); if(r){ b->rdone=0; return true; } if(b->rsize>b->rdone)r=do_read(p,th,b,false); return true; }
   case 5: p->maxth=*(int*)arg; return true; case 7: case 13:{ Obj o={}; if((cmd&255)==13)memcpy(&o,(void*)arg,24); lock(A->l); if(A->mgr[c])r=-16; else { Node*n=node_get(p,o.h,o.cookie,o.flags,true); n->strong++; n->told=n->toldw=true; n->secctx=o.flags&0x1000; A->mgr[c]=n; } unlock(A->l); return true; }
   case 8: lock(A->l); { Thread**h=&p->th[(th->tp>>12^th->tp>>6)&63]; if(!th->stack&&th->todo.empty()){ while(*h!=th)h=&(*h)->nx; *h=th->nx; if(th->done.n)qdel(&th->done); adel(th); } } unlock(A->l); return true; case 9: *(int*)arg=8; return true; case 3: case 6: case 16: return true;
   case 30: *(u64*)arg=5; return true; case 31: case 32:{ u64*o=(u64*)arg; o[0]=th->token; o[1]=th->ftoken; o[2]=o[3]=0; if((cmd&255)==32)o[4]=th->rpid; return true; } case 33: return true; case 14: case 15:{ if((cmd&255)==15&&(cmd>>16&0x3fff)==8)((u32*)arg)[1]=1; return true; } }
-  say("msh binder: ioctl %x\n",(u64)cmd); r=-EINVAL; return true; }
+  static u32 seen[8]; bool logged=false; for(auto&s:seen){ u32 v=__atomic_load_n(&s,__ATOMIC_RELAXED); if(v==cmd){ logged=true; break; } if(!v&&__atomic_compare_exchange_n(&s,&v,cmd,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED))break; }
+  if(!logged)say("msh binder: ioctl %x\n",(u64)cmd); r=-EINVAL; return true; }

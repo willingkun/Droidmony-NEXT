@@ -42,8 +42,19 @@ object Limits {
         xiaomi -> Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter"); else -> null }?.takeIf { it.resolveActivity(c.packageManager) != null }
     fun openMaker(c: Context) { maker(c)?.let { open(c, it, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me(c))) } }
 
-    /** Only an Adreno can draw it. */
-    val snapdragon = Build.SOC_MANUFACTURER.let { it.equals("QTI", true) || it.equals("Qualcomm", true) } || java.io.File("/dev/kgsl-3d0").exists()
+    /** 通过 libscreen.so 真实打开 /dev/kgsl-3d0 或 /dev/mali0 并执行 CSF 版本 ioctl 探测（拒绝旧 Job Manager Mali），与 drivers/vulkan/icd.cc 判定保持完全一致。 */
+    @JvmStatic private external fun probeGpu(): Int
+    private val gpuFlags: Int by lazy {
+        try {
+            System.loadLibrary("screen")
+            probeGpu()
+        } catch (_: UnsatisfiedLinkError) {
+            if (java.io.File("/dev/kgsl-3d0").exists()) 1 else 0
+        }
+    }
+    val adreno: Boolean get() = (gpuFlags and 1) != 0
+    val mali: Boolean get() = (gpuFlags and 2) != 0
+    val gpu: Boolean get() = adreno || mali
     val kernel: String = android.system.Os.uname().release
     /** Linux 4.19: the runtime puts programs at fixed places with MAP_FIXED_NOREPLACE (4.17), and learns of a dead process by pidfd_open, which Qualcomm's 4.19 has. */
     val kernelGood = kernel.split('.', '-').mapNotNull { it.toIntOrNull() }.let { it.size > 1 && (it[0] > 4 || it[0] == 4 && it[1] >= 19) }

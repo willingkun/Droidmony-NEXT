@@ -42,7 +42,7 @@ object Signer {
     /** Whether the publishers a container trusts (`dir`: its system/etc/security) include the key. */
     fun trusted(dir: File, k: Keys) = lists(dir, k) == null
     /** Adds it. True if that is new: HarmonyOS reads the lists when it starts, so this belongs before that. Everything that was there stays. */
-    fun trust(dir: File, k: Keys): Boolean { for ((f, v) in lists(dir, k) ?: return false) { val n = File(f.path + ".new"); n.writeText(Json.write(v)); n.setReadable(true, false); if (!n.renameTo(f)) throw IOException("$f") }; return true }
+    fun trust(dir: File, k: Keys): Boolean { for ((f, v) in lists(dir, k) ?: return false) { val n = File(f.path + ".new"); n.writeText(Json.write(v)); n.setReadable(true, false); try { java.nio.file.Files.move(n.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) } catch (_: java.nio.file.AtomicMoveNotSupportedException) { java.nio.file.Files.move(n.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) } }; return true }
     private fun lists(dir: File, k: Keys): List<Pair<File, Map<String, Any?>>>? {
         val a = File(dir, "trusted_root_ca.json"); val b = File(dir, "trusted_apps_sources.json"); if (!a.isFile || !b.isFile) return emptyList()
         @Suppress("UNCHECKED_CAST") val roots = LinkedHashMap(Json.parse(a.readText()) as Map<String, Any?>); @Suppress("UNCHECKED_CAST") val all = LinkedHashMap(Json.parse(b.readText()) as Map<String, Any?>)

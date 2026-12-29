@@ -34,7 +34,7 @@ jobs:
   app:
     name: App and tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     outputs:
       sha256: ${{ steps.app.outputs.sha256 }}
     steps:
@@ -77,5 +77,6 @@ jobs:
           path: |
             build/gradle/shared/reports
             build/mesa/*.log
+            build/mali/*.log
           retention-days: 7
           if-no-files-found: ignore

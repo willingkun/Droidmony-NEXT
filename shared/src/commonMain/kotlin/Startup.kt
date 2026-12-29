@@ -63,6 +63,6 @@ class Startup {
         /** Without these there is no picture. */
         val vital = setOf("render_service", "composer_host", "allocator_host", "samgr", "hdf_devmgr", "foundation", "appspawn", "param_watcher")
         private val entry = Regex("<\\d>"); private val begun = Regex("ServiceStart started info (\\S+?)\\(pid"); private val awaited = Regex("ServiceLaunch name: bootevent\\.([\\w.]+)")
-        private val mark = Regex("Handle set param .*key: bootevent\\.([\\w.]+)"); private val ended = Regex("Child process (\\S+?)\\(pid \\d+\\) exit with (signal|code) : (\\d+)"); private val unknown = Regex("device \\(.*\\) is unsupported")
+        private val mark = Regex("Handle set param .*key: bootevent\\.([\\w.]+)"); private val ended = Regex("Child process (\\S+?)\\(pid \\d+\\) exit with (signal|code) : (\\d+)"); private val unknown = Regex("device \\(.*\\) is unsupported|panvk: Unknown gpu_id|panvk: .+ not supported|failed to open kbase device|no supported GPU device", RegexOption.IGNORE_CASE)
     }
 }

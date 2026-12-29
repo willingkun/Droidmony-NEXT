@@ -16,7 +16,7 @@
     <string name="what_it_takes_to_run">What it takes to run HarmonyOS.</string>
     <string name="chip">Chip</string>
     <!-- %1$s: name of the chip -->
-    <string name="needs_snapdragon">%1$s · needs Snapdragon</string>
+    <string name="needs_adreno_or_mali">%1$s · needs an Adreno or Mali GPU</string>
     <!-- %1$s: version of Android -->
     <string name="needs_12_or_newer">%1$s · needs 12 or newer</string>
     <string name="kernel">Kernel</string>
@@ -25,7 +25,7 @@
     <string name="free_space">Free space</string>
     <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
     <string name="needs">%1$s · needs %2$s</string>
-    <string name="only_snapdragon_phones_are_supported">Only Snapdragon phones are supported for now. HarmonyOS cannot draw its screen on other chips.</string>
+    <string name="only_adreno_and_mali_are_supported">HarmonyOS can only draw its screen on Adreno (Snapdragon) and newer Mali or Immortalis GPUs, from Mali-G310, G610 and G710 on.</string>
     <string name="linux_4_19_or_newer">Linux 4.19 or newer is needed.</string>
     <!-- %1$s: a size, like 7 GB -->
     <string name="creating_a_container_takes_make">Creating a container takes %1$s. Make some space first.</string>
@@ -601,7 +601,8 @@
     <string name="source_code">Source code</string>
     <string name="license_droidmony">Droidmony is open source software, released under the GNU Affero General Public License v3.0. You may use, change and share it under the terms of that license. It comes without any warranty.</string>
     <string name="licenses_inside_the_app">Inside the app</string>
-    <string name="license_mesa">Turnip, zink, EGL and OpenGL ES: the drivers for the GPU. Changed for Droidmony</string>
+    <string name="license_mesa">Turnip, PanVK, zink, EGL and OpenGL ES: the drivers for the GPU. Changed for Droidmony</string>
+    <string name="license_panvk_kbase">Patches with which Mesa\'s PanVK works on the kernel driver that phones with a Mali GPU have</string>
     <string name="license_openharmony_huks">The key store. Changed for Droidmony</string>
     <string name="license_openharmony_drivers_peripheral">PIN and user authentication. Changed for Droidmony</string>
     <string name="license_openharmony_drivers_interface">How HarmonyOS calls its drivers, with the headers of the audio driver</string>

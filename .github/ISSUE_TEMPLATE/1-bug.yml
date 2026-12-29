@@ -11,7 +11,7 @@ body:
     attributes:
       label: Before you send it / 送る前に / 提交之前
       options:
-        - label: I looked for the same fault in the [list of what is not supported yet](https://github.com/NarYuki/Droidmony#not-supported-yet) and in the [issues](https://github.com/NarYuki/Droidmony/issues?q=is%3Aissue). / [未対応の機能](https://github.com/NarYuki/Droidmony/blob/main/README.ja.md#未対応これから)と[ほかのissue](https://github.com/NarYuki/Droidmony/issues?q=is%3Aissue)に、同じ不具合がないことを確認しました。 / 我已确认[尚未支持的功能](https://github.com/NarYuki/Droidmony/blob/main/README.zh.md#尚未支持)和其他issue中没有相同的问题。
+        - label: I looked for the same fault in the [list of what is not supported yet](https://github.com/xuzikun0315-glitch/Droidmony-NEXT#not-supported-yet) and in the [issues](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues?q=is%3Aissue). / [未対応の機能](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/blob/main/README.ja.md#未対応これから)と[ほかのissue](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/issues?q=is%3Aissue)に、同じ不具合がないことを確認しました。 / 我已确认[尚未支持的功能](https://github.com/xuzikun0315-glitch/Droidmony-NEXT/blob/main/README.zh.md#尚未支持)和其他issue中没有相同的问题。
           required: true
         - label: It happens with the newest Droidmony. / 最新のDroidmonyで起きることを確認しました。 / 我已确认在最新版Droidmony中会出现。
           required: true

@@ -8,5 +8,5 @@ NDK=${NDK:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | tail -1)}
 NDKBIN=$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1)
 # LLVM's linker: Rust brings one, so does the NDK
 LLD=${LLD:-$(ls "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin/rust-lld 2>/dev/null | head -1)}
-if [ -n "$LLD" ]; then LINK="$LLD -flavor gnu"; else LINK="$NDKBIN/ld.lld"; fi
+if [ -z "$LINK" ]; then if [ -n "$LLD" ]; then LINK="$LLD -flavor gnu"; else LINK="$NDKBIN/ld.lld"; fi; fi
 need() { [ -e "$2" ] || { echo "missing: $1 ($2). See docs/building.md" >&2; exit 1; }; }

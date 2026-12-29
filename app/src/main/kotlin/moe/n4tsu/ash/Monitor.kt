@@ -30,17 +30,38 @@ class Monitor(private val c: Context, private val id: String, private val frames
     private val sensors by lazy { (File("/sys/class/thermal").listFiles() ?: emptyArray()).map { Meter.sensor(Store.read(File(it, "type")).trim()) to File(it, "temp") }.filter { it.first > 0 && Store.read(it.second).isNotEmpty() }.groupBy { it.first }.flatMap { (_, l) -> l.sortedBy { it.second.path }.let { x -> x.filterIndexed { i, _ -> i % ((x.size + 4) / 5) == 0 } } } }
 
     // ---- the start, out of the logs it writes ----
-    private val kmsg = File(run, "kmsg"); private val mesa = File(root, "data/log/mesa.log"); private var start = Startup(); private var read = 0L; private var mesaFrom = 0L; private var looked = 0L; private val began = System.currentTimeMillis()
-    @Synchronized private fun fresh() { start = Startup(); read = 0; mesaFrom = mesa.length() } // the driver's log goes on over the starts, the kernel's begins anew
+    private val kmsg = File(run, "kmsg"); private val mesa = File(root, "data/log/mesa.log"); private var start = Startup(); private var read = 0L; private var mesaFrom = 0L; private var mesaTail = ""; private val mesaErrs = ArrayList<String>(); private var looked = 0L; private val began = System.currentTimeMillis()
+    @Synchronized private fun fresh() { start = Startup(); read = 0; mesaFrom = mesa.length(); mesaTail = ""; mesaErrs.clear() } // the driver's log goes on over the starts, the kernel's begins anew
     private fun more(f: File, from: Long): String = try { RandomAccessFile(f, "r").use { r -> val n = r.length(); if (n <= from) "" else { r.seek(from); ByteArray(minOf(n - from, 1L shl 20).toInt()).also { r.readFully(it) }.toString(Charsets.ISO_8859_1) } } } catch (e: IOException) { "" }
+    /** 增量读取 mesa.log 并推进 mesaFrom 游标，拼接跨块残行并记录最近致命错误行，避免反复重读旧日志或漏掉 1 MB 之后的新行。 */
+    @Synchronized private fun pumpMesa(flush: Boolean = false): String {
+        val out = StringBuilder()
+        while (true) {
+            val chunk = more(mesa, mesaFrom); if (chunk.isEmpty()) break
+            mesaFrom += chunk.length
+            val text = mesaTail + chunk
+            val cut = text.lastIndexOf('\n')
+            val complete = if (cut >= 0) { mesaTail = text.substring(cut + 1); text.substring(0, cut + 1) } else { mesaTail = text.takeLast(4096); "" }
+            if (complete.isNotEmpty()) {
+                out.append(complete)
+                for (line in complete.lines()) if ("error:" in line && line !in mesaErrs) { mesaErrs += line; if (mesaErrs.size > 16) mesaErrs.removeAt(0) }
+            }
+            if (chunk.length < (1 shl 20)) break
+        }
+        if (flush && mesaTail.isNotEmpty()) {
+            val tail = mesaTail; mesaTail = ""; out.append(tail)
+            if ("error:" in tail && tail !in mesaErrs) { mesaErrs += tail; if (mesaErrs.size > 16) mesaErrs.removeAt(0) }
+        }
+        return out.toString()
+    }
     /** Why this start cannot succeed, as soon as the system says so; null as long as it can. */
     @Synchronized fun fault(): Fault? { val now = SystemClock.elapsedRealtime(); if (phase != Stage.INIT || start.up || start.fault != null || now - looked < 400) return start.fault; looked = now
-        val t = more(kmsg, read); read += t.length; start.feed(t); start.driver(more(mesa, mesaFrom)); if (!Limits.snapdragon) start.without("/dev/kgsl-3d0: no such device (${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL})"); return start.fault }
+        val t = more(kmsg, read); read += t.length; start.feed(t); val m = pumpMesa(); if (m.isNotEmpty()) start.driver(m); if (!Limits.gpu) start.without("no /dev/kgsl-3d0 or CSF /dev/mali0 (${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL})"); return start.fault }
     /** The same after init has ended by itself; `code`: 42 and 43 are HarmonyOS' own wish to restart and to switch off. */
-    @Synchronized fun over(code: Int): Fault? { while (true) { val t = more(kmsg, read); if (t.isEmpty()) break; read += t.length; start.feed(t) }; start.driver(more(mesa, mesaFrom)); start.over(code, code == 42 || code == 43, listOf("init.log", "rt.log").flatMap { n -> Store.read(File(run, n)).lines().filter { it.isNotBlank() }.takeLast(4) }); return start.fault }
+    @Synchronized fun over(code: Int): Fault? { while (true) { val t = more(kmsg, read); if (t.isEmpty()) break; read += t.length; start.feed(t) }; val m = pumpMesa(true); if (m.isNotEmpty()) start.driver(m); start.over(code, code == 42 || code == 43, listOf("init.log", "rt.log").flatMap { n -> Store.read(File(run, n)).lines().filter { it.isNotBlank() }.takeLast(4) }); return start.fault }
     @Synchronized private fun load() = start.load
     /** What was written about the end of this program since the start: the GPU driver's errors if it draws, the reason and the innermost calls. */
-    fun report(program: String): List<String> = (if (program in listOf("render_service", "composer_host", "allocator_host")) more(mesa, mesaFrom).lines().filter { "error:" in it }.distinct().takeLast(3) else emptyList()) + crash(program)
+    @Synchronized fun report(program: String): List<String> { if (program in listOf("render_service", "composer_host", "allocator_host")) pumpMesa(true); return (if (program in listOf("render_service", "composer_host", "allocator_host")) mesaErrs.takeLast(3) else emptyList()) + crash(program) }
     private fun crash(program: String): List<String> = Journal.crashes(File(run.parent!!)).firstOrNull { program in it.name && it.lastModified() >= began }?.let { f -> try { f.useLines { l -> l.take(200).filter { it.startsWith("Reason:") || Regex("#0[0-5] .*").matches(it) }.map { it.replace(Regex(" /\\S*/"), " ").replace(Regex("\\([0-9a-f]{32}\\)"), "").take(160) }.take(7).toList() } } catch (e: IOException) { null } } ?: emptyList()
 
     init { isDaemon = true; priority = MIN_PRIORITY }

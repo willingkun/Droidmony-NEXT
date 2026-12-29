@@ -24,7 +24,17 @@ static int mark(u64 seq){ return 33+(int)(seq%30); }
 static bool is_fence(int fd,u64 seq,int*status){ SyncInfo i; memset(&i,0,sizeof i); if(ioctl(fd,_IOWR('>',4,SyncInfo),&i)||fcntl(fd,11)!=mark(seq))return false; *status=i.status; return true; }
 static void reap(){ while(gt!=gh){ Given&g=given[gt&255]; int st=0; if(gh-gt<250&&g.at+16>frames)return; if(is_fence(g.fd,g.seq,&st)){ if(!st&&gh-gt<250)return; close(g.fd); } gt++; } }
 static int hand(u64 seq){ reap();
-  int fd=seq_fd(seq); if(fd<0)return fd;
+  int fd=seq_fd(seq);
+  if(fd==SEQ_ERR){
+    // 导出失败不可当作已完成（-1）提前放行未完成缓冲：先清理旧 fence 重试一次，再短暂等待帧完成
+    reap(); fd=seq_fd(seq);
+    if(fd==SEQ_ERR){
+      LOG(6,"fence export failed for seq %{public}llu",(unsigned long long)seq);
+      for(int i=0;i<200&&__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)<seq;i++)usleep(1000);
+      return -1;
+    }
+  }
+  if(fd<0)return -1;
   fcntl(fd,10,mark(seq));
   given[gh++&255]={fd,seq,frames}; return fd; } // M is held
 // The Android app shows the buffers themselves; the fences of the drawings go with them, nobody waits here. Its answers: a beat for every refresh and the number of the latest frame on the screen.

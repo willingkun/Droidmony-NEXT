@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question / 質問 / 疑问
-    url: https://github.com/NarYuki/Droidmony/discussions
+    url: https://github.com/xuzikun0315-glitch/Droidmony-NEXT/discussions
     about: How something is done, or anything that is neither a fault nor a request. / 使い方の質問や、不具合でも要望でもない話題はこちらへ。 / 使用方法，或既不是问题也不是建议的话题。
   - name: Security problem / 脆弱性の報告 / 报告安全漏洞
-    url: https://github.com/NarYuki/Droidmony/security/advisories/new
+    url: https://github.com/xuzikun0315-glitch/Droidmony-NEXT/security/advisories/new
     about: Please do not open a public issue for it. / 公開のissueには書かず、こちらから非公開で送ってください。 / 请勿提交公开的issue，请从这里私下报告。
