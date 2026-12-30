@@ -1,8 +1,15 @@
 #version 450
 // the picture made small: every new pixel is the mean of all the old ones it covers
 layout(local_size_x=8,local_size_y=8) in;
-layout(set=5,binding=0) uniform sampler2D src; layout(set=5,binding=1,rgba16f) uniform writeonly image2D dst;
+layout(set=HPS_SET,binding=0) uniform sampler2D src; layout(set=HPS_SET,binding=1,rgba16f) uniform writeonly image2D dst;
 layout(push_constant) uniform P { vec4 from; ivec2 size; ivec2 taps; vec2 sigma; vec2 look; vec4 mask; ivec2 at; int flip; } p;
 void main(){ ivec2 o=ivec2(gl_GlobalInvocationID.xy); if(any(greaterThanEqual(o,p.size)))return; vec2 cell=p.from.zw/vec2(p.size),px=1/vec2(textureSize(src,0)); vec4 s=vec4(0);
- for(int y=0;y<p.taps.y;y++)for(int x=0;x<p.taps.x;x++){ vec2 q=(vec2(o)+(vec2(x,y)+.5)/vec2(p.taps))*cell; s+=textureLod(src,(p.from.xy+clamp(q,vec2(.5),p.from.zw-.5))*px,0); }
+ // The common 8:1 reduction has sixteen independent bilinear samples.
+ // Give the compiler a constant trip count so it can issue them together.
+ if(all(equal(p.taps,ivec2(4)))){
+   for(int y=0;y<4;y++)for(int x=0;x<4;x++){
+     vec2 q=(vec2(o)+(vec2(x,y)+.5)*.25)*cell;
+     s+=textureLod(src,(p.from.xy+q)*px,0);
+   }
+ }else for(int y=0;y<p.taps.y;y++)for(int x=0;x<p.taps.x;x++){ vec2 q=(vec2(o)+(vec2(x,y)+.5)/vec2(p.taps))*cell; s+=textureLod(src,(p.from.xy+clamp(q,vec2(.5),p.from.zw-.5))*px,0); }
  imageStore(dst,o,s/float(p.taps.x*p.taps.y)); }

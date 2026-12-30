@@ -60,6 +60,7 @@ private sealed class PendingImport {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) pending = PendingImport.FromUris(uris)
     }
+    val pickCa = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch { say = try { val dn = withContext(Dispatchers.IO) { Installer.importCa(c, uri) }; l.t(R.string.ca_imported_restart, dn.take(80)) } catch (e: Exception) { e.message ?: "$e" } } }
 
     gone?.let { b ->
         Sure(t(R.string.uninstall), b, t(R.string.uninstall_apps), true, { gone = null }) {
@@ -100,8 +101,8 @@ private sealed class PendingImport {
                 val chosenAcls = grantAcls
                 pending = null
                 when (target) {
-                    is PendingImport.FromUris -> Installer.hap(c, d.id, target.uris, l.say, grantAcls = chosenAcls)
-                    is PendingImport.FromFiles -> Installer.hapFiles(c, d.id, target.files, l.say, grantAcls = chosenAcls)
+                    is PendingImport.FromUris -> Installer.hap(c, d.id, target.uris, l.say, grantAcls = chosenAcls, resign = !d.conf.on(Settings.KEEP_SIG))
+                    is PendingImport.FromFiles -> Installer.hapFiles(c, d.id, target.files, l.say, grantAcls = chosenAcls, resign = !d.conf.on(Settings.KEEP_SIG))
                 }
             },
         )
@@ -151,6 +152,10 @@ private sealed class PendingImport {
     ) { p ->
         Column(p) {
             for (j in Installer.jobs.filter { it.device == d.id }) key(System.identityHashCode(j)) { JobCard(j) }
+            Group {
+                switch(R.drawable.ic_key, t(R.string.keep_original_signature), t(R.string.keep_original_signature_note), d.conf.on(Settings.KEEP_SIG)) { l.set(d.id, Settings.KEEP_SIG, if (it) "1" else "0") }
+                tap(R.drawable.ic_lock, t(R.string.import_trusted_ca), t(R.string.import_trusted_ca_note)) { pickCa.launch(arrayOf("*/*")) }
+            }
             val a = apps
             if (!up) Nothing(R.drawable.ic_apps, t(R.string.harmonyos_is_not_running), t(R.string.its_own_bundle_manager_installs)) { val power = rememberPower(); Button({ power.start(d.id) }, shapes = ButtonDefaults.shapes()) { Text(t(R.string.start)) } }
             else if (a == null) Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { Busy(36.dp) }

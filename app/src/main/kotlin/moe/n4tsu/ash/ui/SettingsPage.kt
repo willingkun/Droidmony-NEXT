@@ -26,6 +26,7 @@ import kotlinx.coroutines.*
         Group(t(R.string.start)) { switch(R.drawable.ic_play_arrow, t(R.string.start_the_last_container_with), null, s.on(Settings.AUTOSTART)) { Store.app(c, Settings.AUTOSTART, if (it) "1" else "0"); s = Store.app(c) } }
         Group(t(R.string.menu_over_harmonyos), t(R.string.if_three_fingers_already_do_settings)) {
             choice(R.drawable.ic_menu, t(R.string.open_it_with), listOf("swipe" to l.t(R.string.n_3_fingers), "button" to l.t(R.string.button), "both" to l.t(R.string.both)), s[Settings.MENU]) { Store.app(c, Settings.MENU, it); s = Store.app(c) } }
+        Group { switch(R.drawable.ic_picture_in_picture, l.t(R.string.picture_in_picture), null, s.on(Settings.PIP)) { Store.app(c, Settings.PIP, if (it) "1" else "0"); s = Store.app(c) } }
         Group(t(R.string.storage)) { for (d in l.devices) info(if (d.pc) R.drawable.ic_laptop_mac else R.drawable.ic_phone_android, d.name, sizes[d.id]?.let { Meter.size(it) } ?: "…")
             val pkgs = localScan?.packages; val pkgSummary = when { pkgs == null -> "…"; pkgs.isEmpty() -> l.t(R.string.local_packages_none); else -> l.t(R.string.local_packages_summary, pkgs.size, Meter.size(pkgs.sumOf { it.size })) }
             tap(R.drawable.ic_folder, l.t(R.string.local_firmware_packages), pkgSummary, end = { Sign(R.drawable.ic_expand_more, null, Modifier.turned(), MaterialTheme.colorScheme.onSurfaceVariant) }) { open("packages") }

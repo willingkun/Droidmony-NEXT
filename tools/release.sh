@@ -16,6 +16,6 @@ if [ -n "$R" ]; then
   [ "$WHO" = "$OWNER" ] || bad "only $OWNER makes releases, not $WHO"
   [ "$(gh api "repos/$R" --jq .private)" = false ] || bad "the repository is not public: nobody could be asked for the approval"
   gh api "repos/$R/environments/release" --jq '.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer.login' 2> /dev/null | grep -qx "$OWNER" || bad "nobody has to approve the release: sh tools/github.sh"
-  if gh release view "$T" -R "$R" > /dev/null 2>&1; then bad "there is a release $T already"; fi
-fi
+  [ "$(gh release view "$T" -R "$R" --json isDraft --jq .isDraft 2> /dev/null)" != false ] || bad "$T is published already"
+else D=$(sh tools/draft.sh "$T") || bad "$D"; fi # on GitHub this job may not see drafts: there the job that publishes looks
 [ $N = 0 ] && echo "$T can be released: version $V, code $K"; exit $N

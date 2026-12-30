@@ -1,5 +1,5 @@
-Mesa 27.0.0-devel (Turnip, zink, EGL, OpenGL ES via drivers/mesa/mesa.sh, changed by drivers/mesa/mesa.patch)
-and Mesa 26.3.0-devel (PanVK via drivers/mali/mali.sh, with panvk-kbase-android and drivers/mali/mali.patch; see panvk-kbase.txt for GPL-2.0 WITH Linux-syscall-note UAPI declarations).
+Mesa 27.0.0-devel, changed for Droidmony (drivers/mesa/mesa.patch).
+Used here: Turnip, zink, EGL, OpenGL ES, and PanVK (26.3.0-devel) with the patches of panvk-kbase-android (drivers/mali/mali.sh and drivers/mali/mali.patch).
 
 Most of it is under the MIT license. The parts with another license follow after the list of copyright holders.
 
@@ -126,6 +126,17 @@ Copyright holders named in the files that were compiled:
 (c) 2022-2025 Yonggang Luo
 (c) 2009 Younes Manton
 (c) 2016 Zodiac Inflight Innovations
+
+Copyright holders named in the patches of panvk-kbase-android, for PanVK (MIT License, as above):
+
+(c) 2026 Abhay Byte
+(c) 2020-2024 Hans-Kristian Arntzen
+(c) 2026 Mesa contributors
+(c) 2026 PanVK-kbase contributors
+(c) 2026 panvk-kbase-android contributors
+(c) 2026 XclipseTools (JimVulkan/mesa-unified-drivers)
+
+They also take over parts of FristOneRR-Panvk-Source and GunaCharanTeja/panvk-kbase-android (both MIT). The declarations of Arm's kernel driver in them are (c) 2010-2023 ARM Limited, under the GPL 2.0 with the syscall note: its text stands under "Linux".
 
 ----------
 Berkeley SoftFloat (src/util/softfloat.c, src/compiler/glsl/float64.glsl)

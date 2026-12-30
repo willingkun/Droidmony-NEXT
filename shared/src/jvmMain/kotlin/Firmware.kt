@@ -280,6 +280,19 @@ object Firmware {
         val hosts = "vendor/etc/init.msh.cfg"; val before = if (sure) null else way(hosts)?.let { if (it.isFile) it.readText() else null }
         ear.at(Upgrade.Part.KEEP, 0, 0); if (sure) for (p in now) if (p !in was) away(p, false)
         save(was + now); var n = 0; for (t in tops) mine().use { lay(it, t, root) { p -> if (p in now) ear.at(Upgrade.Part.FILES, minOf(++n, now.size), now.size); way(p) } }; ear.at(Upgrade.Part.LIBRARY, 0, 0)
+        // Only the window managers' motion plugin. Other clients still get the firmware's motion agent.
+        val sdk = "system/lib64/platformsdk"; val rotation = "$sdk/libmsh_rotation.z.so"
+        if (kind == "phone" && rotation in now) {
+            val from = "/$sdk/libmotion_agent.z.so\u0000"; val to = "/$rotation\u0000".toByteArray()
+            check(from.length == to.size)
+            for (p in listOf("$sdk/libscreen_session_manager.z.so", "$sdk/libscene_session_manager.z.so", "system/lib64/libdms.z.so")) {
+                val f = way(p)?.takeIf { it.isFile } ?: continue
+                val o = File(aside, p); val b = (if (o.isFile) o else f).readBytes()
+                val at = String(b, Charsets.ISO_8859_1).indexOf(from); if (at < 0) continue
+                away(p, true); now += p; if (p !in was) save(now + was)
+                to.copyInto(b, at); put(f, f.canExecute()) { it.write(b) }
+            }
+        }
         for (p in was - now) { val o = File(aside, p); val f = way(p) ?: continue; if (there(o)) java.nio.file.Files.move(o.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) else if (there(File(root, p)) && f.path.startsWith(root.path + "/")) f.delete() }
 
         /** Changes a file of the firmware, from its own text. */
@@ -337,25 +350,45 @@ object Firmware {
 
     /** The driver hosts have other numbers in every firmware. */
     @Suppress("UNCHECKED_CAST") fun hosts(theirs: String, ours: String): String { val fw = ((Json.parse(theirs) as Map<String, Any?>)["services"] as List<Map<String, Any?>>).associateBy { it["name"] as String }; val d = LinkedHashMap(Json.parse(ours) as Map<String, Any?>)
-        d["services"] = (d["services"] as List<Map<String, Any?>>).map { s -> val f = fw[s["name"]]; if (f != null && (s["path"] as List<String>)[0].endsWith("/hdf_devhost")) LinkedHashMap(s).also { it["path"] = f["path"] } else s } + listOfNotNull(fw["usb_host"]); return Json.write(d) }
+        d["services"] = (d["services"] as List<Map<String, Any?>>).mapNotNull { s -> val f = fw[s["name"]]; if ((s["name"] == "vibrator_host" || s["name"] == "sensor_host") && f == null) null else if (f != null && (s["path"] as List<String>)[0].endsWith("/hdf_devhost")) LinkedHashMap(s).also { it["path"] = f["path"] } else s } + listOfNotNull(fw["usb_host"]); return Json.write(d) }
 
-    /** The computer's keyboard app is told that it runs on a tablet, so that it shows a keyboard on the screen. false: the app has another form than the one known here, and stays as it is. */
-    fun keyboard(hap: File): Boolean { RandomAccessFile(hap, "rw").use { f -> val n = f.length(); val tl = minOf(n, 66000L).toInt(); val tail = ByteArray(tl); f.seek(n - tl); f.readFully(tail); val t = le(tail); val e = (tl - 22 downTo 0).firstOrNull { t.getInt(it) == 0x06054b50 } ?: return false; val size = t.getInt(e + 12); val start = t.getInt(e + 16).toLong(); if (size !in 0..(1 shl 24) || start < 0) return false; f.seek(start); val cd = ByteArray(size); f.readFully(cd); val c = le(cd); var p = 0
-        while (p + 46 <= size && c.getInt(p) == 0x02014b50) { val nl = c.getShort(p + 28).toInt(); if (String(cd, p + 46, nl) == "ets/modules.abc") break; p += 46 + nl + c.getShort(p + 30) + c.getShort(p + 32) }; if (p + 46 > size || c.getInt(p) != 0x02014b50 || c.getShort(p + 10).toInt() != 0) return false
-        val at = c.getInt(p + 42).toLong(); val len = c.getInt(p + 24); f.seek(at); val h = ByteArray(30); f.readFully(h); val body = at + 30 + le(h).getShort(26) + le(h).getShort(28); val b = ByteArray(len); f.seek(body); f.readFully(b); val s = String(b, Charsets.ISO_8859_1); if (!s.startsWith("PANDA")) return false; val dot = RegexOption.DOT_MATCHES_ALL
-        val m = Regex("\\x3e..\\x7c\\x04\\x3e(..)\\x7c\\x09\\x3e..\\x7c\\x03", dot).findAll(s).toList().singleOrNull() ?: return false; val q = Regex("\\x60(.)\\x42.(..)(\\x2d.\\1)\\x8b\\x00\\x12", dot).findAll(s.substring(m.range.first, minOf(len, m.range.first + 1000))).toList().singleOrNull() ?: return false
-        val o = m.range.first + q.groups[3]!!.range.first; b[o] = 0x3e; m.groupValues[1].forEachIndexed { i, x -> b[o + 1 + i] = x.code.toByte() }; val a = java.util.zip.Adler32(); a.update(b, 12, len - 12); le(b).putInt(8, a.value.toInt()); val crc = java.util.zip.CRC32(); crc.update(b); val k = le(ByteArray(4)).putInt(crc.value.toInt()).array()
-        f.seek(body + 8); f.write(b, 8, 4); f.seek(body + o); f.write(b, o, 3); f.seek(at + 14); f.write(k); f.seek(start + p + 16); f.write(k) }; return true }
+    /**
+     * Droidmony 0.1 and 0.2 changed one instruction in the computer's keyboard app, which should show a keyboard on the screen. HarmonyOS then refused the app for its signature and did not install it.
+     * Gives the app the firmware's bytes back; HarmonyOS installs at its next start what it could not install before. One of the three bytes (the instruction's slot) has to be found by trying: the sum in the app's own signature tells which it was.
+     * false: it is changed, but not in a way that is known here. Nothing is written then.
+     */
+    fun keyboard(hap: File): Boolean { RandomAccessFile(hap, "rw").use { f -> val n = f.length(); if (n < 100) return true
+        fun read(at: Long, k: Int): ByteArray { val b = ByteArray(k); f.seek(at); f.readFully(b); return b }
+        val tl = minOf(n, 66000L).toInt(); val tail = le(read(n - tl, tl)); val e = (tl - 22 downTo 0).firstOrNull { tail.getInt(it) == 0x06054b50 } ?: return true; val table = tail.getInt(e + 16).toLong(); val size = tail.getInt(e + 12); if (size !in 0..(1 shl 24) || table < 32 || table + size > n) return true
+        val cd = read(table, size); val c = le(cd); var p = 0; while (p + 46 <= size && c.getInt(p) == 0x02014b50) { val nl = c.getShort(p + 28).toInt(); if (String(cd, p + 46, nl) == "ets/modules.abc") break; p += 46 + nl + c.getShort(p + 30) + c.getShort(p + 32) }; if (p + 46 > size || c.getInt(p) != 0x02014b50 || c.getShort(p + 10).toInt() != 0) return true
+        val at = c.getInt(p + 42).toLong(); val len = c.getInt(p + 24); val h = le(read(at, 30)); val body = at + 30 + h.getShort(26) + h.getShort(28); val b = read(body, len); val s = String(b, Charsets.ISO_8859_1); if (!s.startsWith("PANDA")) return true
+        // the names "phone", "tablet" and "2in1" are set one after the other; behind that the app asks for the kind of device. Droidmony wrote "tablet" over the call
+        val dot = RegexOption.DOT_MATCHES_ALL; val m = Regex("\\x3e..\\x7c\\x04\\x3e(..)\\x7c\\x09\\x3e..\\x7c\\x03", dot).findAll(s).toList().singleOrNull() ?: return true
+        val q = Regex("\\x60(.)\\x42.(..)(\\x3e" + Regex.escape(m.groupValues[1]) + ")\\x8b\\x00\\x12", dot).findAll(s.substring(m.range.first, minOf(len, m.range.first + 1000))).toList().singleOrNull() ?: return true; val o = m.range.first + q.groups[3]!!.range.first
+        // the signature lies before the table: its parts, and last their number and size
+        val foot = le(read(table - 32, 32)); val block = table - foot.getLong(4); val parts = foot.getInt(0); if (parts !in 1..16 || block < 0 || foot.getLong(4) !in 32L..(1L shl 26)) return false; val sig = read(block, (table - block).toInt()); val g = le(sig)
+        val beside = ArrayList<ByteArray>(); var want: ByteArray? = null
+        for (i in 0 until parts) { val k = g.getInt(i * 12 + 4); val from = g.getInt(i * 12 + 8); if (k < 0 || from < 0 || from + k > sig.size) return false; val x = sig.copyOfRange(from, from + k)
+            if (g.getInt(i * 12) != 0x20000000) beside += x else want = Regex("\\x02\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x28\\x00\\x00\\x00..\\x00\\x00\\x20\\x00\\x00\\x00(.{32})", dot).find(String(x, Charsets.ISO_8859_1))?.let { it.groupValues[1].toByteArray(Charsets.ISO_8859_1) } }
+        if (want == null) return false; val sha = MessageDigest.getInstance("SHA-256"); fun four(v: Int) = le(ByteArray(4)).putInt(v).array()
+        // the sums of all pieces of 1 MB; those with a changed place are kept, to be summed up again for every try
+        val places = longArrayOf(at + 14, body + 8, body + o, table + p + 16); val end = tail.array().copyOfRange(e, tl); le(end).putInt(16, block.toInt()); class Piece(val at: Long, val bytes: ByteArray); val sums = ArrayList<ByteArray>(); val kept = HashMap<Int, Piece>()
+        fun sum(x: ByteArray): ByteArray { sha.update(0xa5.toByte()); sha.update(four(x.size)); return sha.digest(x) }
+        for ((from, to) in listOf(0L to block, table to table + size)) { var x = from; while (x < to) { val k = minOf(1L shl 20, to - x).toInt(); val y = read(x, k); if (places.any { it + 4 > x && it < x + k }) kept[sums.size] = Piece(x, y); sums += sum(y); x += k } }; sums += sum(end)
+        for (slot in 0..255) { b[o] = 0x2d; b[o + 1] = slot.toByte(); b[o + 2] = q.groupValues[1][0].code.toByte(); val a = java.util.zip.Adler32(); a.update(b, 12, len - 12); le(b).putInt(8, a.value.toInt()); val crc = java.util.zip.CRC32(); crc.update(b); val k = four(crc.value.toInt())
+            val put = listOf(places[0] to k, places[3] to k, places[1] to b.copyOfRange(8, 12), places[2] to b.copyOfRange(o, o + 3))
+            for ((i, x) in kept) { for ((w, y) in put) for (j in y.indices) { val z = w + j - x.at; if (z >= 0 && z < x.bytes.size) x.bytes[z.toInt()] = y[j] }; sums[i] = sum(x.bytes) }
+            sha.update(0x5a); sha.update(four(sums.size)); sums.forEach { sha.update(it) }; beside.forEach { sha.update(it) }; if (!sha.digest().contentEquals(want)) continue
+            for ((w, y) in put) { f.seek(w); f.write(y) }; return true } /* the instruction last: broken off before, it is found again */ }; return false }
 
     /** "pc" for the HarmonyOS of a computer, by its own words. */
     fun kind(root: File): String { for (d in listOf("sys_prod/etc/param", "system/etc/param", "vendor/etc/param", "chip_prod/etc/param")) for (f in File(root, d).listFiles()?.filter { it.name.endsWith(".para") }?.sorted() ?: continue) for (l in f.readLines()) if (l.substringBefore('=').trim() == "const.product.devicetype") l.substringAfter('=').trim().trim('"').let { if (it == "2in1") return "pc"; if (it == "phone") return "phone" }; return "phone" }
 
     /** Everything after the images are laid out below dir/root, once: `mine` opens msh's archive (build.sh), which also has the numbers of the runtime. */
-    fun adjust(dir: File, kind: String, mine: () -> InputStream): List<String> { val said = ArrayList<String>(); val root = File(dir, "root")
+    fun adjust(dir: File, kind: String, mine: () -> InputStream) { val root = File(dir, "root")
         for ((n, t) in listOf("bin" to "system/bin", "lib" to "system/lib", "etc" to "system/etc", "usr" to "system/usr", "init" to "system/bin/init", "chipset" to "vendor")) link(File(root, n), t)
         // the drivers' services of the real machine stay aside; init reads msh's own list
         for (d in listOf("vendor/etc/init") + if (kind == "pc") emptyList() else listOf("chip_prod/etc/init")) { val f = File(root, d); val to = File(root, "$d.hw"); if (f.isDirectory && !to.exists() && !f.renameTo(to)) throw IOException(d); if (d.startsWith("vendor")) f.mkdirs() }
         overlay(dir, kind, null, true, mine = mine)
-        if (kind == "pc") File(root, "system/app/CeliaKeyboard/CeliaKeyboard.hap").let { if (it.isFile && !keyboard(it)) said += "keyboard" }
-        for (d in listOf("data", "dev", "log", "mnt", "storage", "config", "tmp", "updater", "eng_system", "eng_chipset", "module_update")) File(root, d).mkdirs(); return said }
+        for (d in listOf("data", "dev", "log", "mnt", "storage", "config", "tmp", "updater", "eng_system", "eng_chipset", "module_update")) File(root, d).mkdirs() }
 }

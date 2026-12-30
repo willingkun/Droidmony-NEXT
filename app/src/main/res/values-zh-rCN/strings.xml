@@ -373,6 +373,15 @@
     <string name="all">全部</string>
     <string name="none">没有</string>
     <string name="packages_without_a_signature_work">未签名的HAP也可以安装。安装前，Droidmony会自动为它签名。</string>
+    <string name="original_signature_kept_delivery_hint">已保留原签名（未重签）。UDID已通过，卡在 9568404（传递签名Profile失败，常见于 installd/code_sign 权限、路径或 debug Profile 校验限制）。</string>
+    <string name="original_signature_kept_delivery_devmode">已保留原签名（未重签）。UDID已通过，卡在 9568404（传递签名Profile失败）。检测到开发者模式未开启：请到「系统→开发者模式」开启并重启HarmonyOS后重试。</string>
+    <string name="original_signature_kept_profile_hint">已保留原签名（未重签）。证书/Profile/UDID 不匹配：请把容器 UDID 加进 Profile 或改用 Release 签名。</string>
+    <string name="original_signature_kept_failed">已保留原签名（未重签）。</string>
+    <string name="ca_imported_restart">已导入CA（%1$s），重启HarmonyOS后生效。</string>
+    <string name="import_trusted_ca_note">仅导入公开的 .cer/.pem 证书（不含私钥），重启HarmonyOS后生效。</string>
+    <string name="import_trusted_ca">导入信任根CA证书</string>
+    <string name="keep_original_signature_note">已签名包安装失败时不静默重签，直接显示原因（推荐用于Push Kit）。</string>
+    <string name="keep_original_signature">保留HAP原签名</string>
 
     <!-- ==== Files ==== -->
 
@@ -464,6 +473,9 @@
     <string name="not_possible_here">包含不可用的字符，或内容过长</string>
     <string name="n_6_to_32_capitals_and">6～32个大写字母或数字</string>
     <string name="make_a_new_serial_number">重新生成序列号</string>
+    <string name="make_new_imei">重新生成IMEI</string>
+    <string name="both_imei_are_replaced">HarmonyOS的两个IMEI和MEID会换成新的随机号码。应用可能会将其视为另一台设备。手机本身的IMEI不会改变。</string>
+    <string name="new_imei">要重新生成IMEI吗？</string>
     <string name="display">显示</string>
     <string name="size_of_the_desktop">桌面空间</string>
     <string name="large_text">大字体</string>
@@ -479,6 +491,8 @@
     <string name="as_the_model">机型默认</string>
     <string name="bright_parts_of_photos_and">以真实亮度显示照片和视频的高光部分（试验中）</string>
     <string name="keep_the_screen_on">保持屏幕常亮</string>
+    <string name="picture_in_picture">画中画</string>
+    <string name="pip_short">画中画</string>
     <string name="devices">相机、麦克风、音量</string>
     <string name="camera">相机</string>
     <string name="colours">色彩</string>
@@ -561,6 +575,7 @@
     <string name="license_openharmony_drivers_interface">定义HarmonyOS调用驱动程序的方式，也使用了音频驱动的头文件。</string>
     <string name="license_openharmony_hdf_core">HarmonyOS驱动程序的基础框架，也使用了生成驱动调用代码的工具。</string>
     <string name="license_openharmony_c_utils_hilog">构建HarmonyOS组件时使用的头文件。</string>
+    <string name="license_openharmony_multimodalinput">决定鼠标和触控板移动速度的设置，已为Droidmony修改。</string>
     <string name="license_bounds_checking_function">构建HarmonyOS组件时使用的头文件。</string>
     <string name="license_llvm_libc_compiler_rt">C++标准库，以及编译器使用的辅助库。</string>
     <string name="license_libstdc">构建Mesa时使用的C++标准库。</string>

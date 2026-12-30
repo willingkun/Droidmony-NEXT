@@ -7,11 +7,13 @@ The app shows the full list with all texts under Settings › Licenses, from `ap
 | What | Where | Licence |
 |---|---|---|
 | OpenHarmony: interface headers of the audio driver | `drivers/audio/audio_vdi/` | Apache 2.0, Copyright (c) Huawei Device Co., Ltd. |
+| OpenHarmony: declarations of the vibrator driver's interface | `drivers/vibrator/vibrator.cc` | Apache 2.0, Copyright (c) Huawei Device Co., Ltd. |
 | OpenHarmony: HUKS, PIN and user authentication drivers. Fetched when building, changed by `chip/msh.patch`; the results are in the app | `chip/` | Apache 2.0 |
 | OpenHarmony: HDF's `hdi-gen` and the bounds checking functions, fetched when building; a tool and headers for the row above | `chip/gen.sh` | BSD 3-Clause; Mulan PSL v2 |
+| OpenHarmony: how fast the pointer moves (`etc/pointer_motion_acceleration_config.json` of `multimodalinput_input`, commit `765943786`); `MouseDynamic` is changed | `overlay/multimodalinput/` | Apache 2.0, Copyright (c) Huawei Device Co., Ltd. |
 | LLVM's libc++ 15.0.7, headers, fetched when building | `chip/fetch.sh` | Apache 2.0 with LLVM exceptions |
 | Mesa 27.0.0-devel (Turnip, zink, EGL). Built from a checkout, changed by `drivers/mesa/mesa.patch`; the results are in the app | `drivers/mesa/` | MIT; some files BSD, Boost or CC0: `app/src/main/assets/licenses/mesa.txt` |
-| Mesa 26.3.0-devel (PanVK), with the patches of `panvk-kbase-android` and `drivers/mali/mali.patch`, fetched when building; the result is in the app | `drivers/mali/` | MIT; Arm `mali_kbase` kernel UAPI declarations GPL-2.0 WITH Linux-syscall-note: `app/src/main/assets/licenses/panvk-kbase.txt` |
+| Mesa 26.3.0-devel (PanVK), with the patches of panvk-kbase-android and `drivers/mali/mali.patch`, fetched when building; the result is in the app | `drivers/mali/` | MIT, Copyright (c) Abhay Byte, XclipseTools and the contributors of panvk-kbase-android; the declarations of Arm's kernel driver in them GPL 2.0 with the syscall note, Copyright (c) ARM Limited: `app/src/main/assets/licenses/mesa.txt` |
 | Material Symbols, the icons | `app/src/main/res/drawable/` | Apache 2.0, Google |
 | The Android robot, changed: the app's icon | `app/src/main/res/drawable/front.xml`, `docs/header.svg`, `docs/social.svg` and `.png` | CC BY 3.0, Google |
 | HarmonyOS Sans, the lettering in the header and the preview (outlines; the font itself is not included) | `docs/header.svg`, `docs/social.svg` and `.png` | HarmonyOS Sans Fonts License Agreement, Huawei Device Co., Ltd. |

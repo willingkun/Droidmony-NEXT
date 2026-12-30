@@ -3,7 +3,8 @@ import android.content.*; import android.net.*; import android.net.wifi.*; impor
 /** What Android knows about the connection, for HarmonyOS: run/net (addresses and kind of connection, read by runtime/net.cc), /dev/msh/wifi (read by drivers/wifi) and /dev/msh/sim. */
 class Net {
   final File run, out; final Context c; final ConnectivityManager cm; LinkProperties lp; NetworkCapabilities nc; String wifi = ""; final boolean pc; volatile droidmony.Settings conf;
-  Net(Context c, File run, File out, boolean pc, droidmony.Settings conf) { this.pc = pc; this.conf = conf; this.c = c; this.run = run; this.out = out; out.mkdirs(); cm = c.getSystemService(ConnectivityManager.class); try { android.net.Network n = cm.getActiveNetwork(); lp = cm.getLinkProperties(n); nc = cm.getNetworkCapabilities(n); save(); } catch (Exception e) { android.util.Log.w("msh", "network", e); }
+  Net(Context c, File run, File out, boolean pc, droidmony.Settings conf) { this.pc = pc; this.conf = conf; this.c = c; this.run = run; this.out = out; out.mkdirs();
+    cm = c.getSystemService(ConnectivityManager.class); try { android.net.Network n = cm.getActiveNetwork(); lp = cm.getLinkProperties(n); nc = cm.getNetworkCapabilities(n); save(); } catch (Exception e) { android.util.Log.w("msh", "network", e); }
     ConnectivityManager.NetworkCallback cb = Build() ? new CB(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) : new CB(0); cm.registerDefaultNetworkCallback(cb); try { first.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException e) { } } // only the callback is told the network's name
   static final String UNKNOWN = "Android Wi-Fi"; final java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
   static boolean Build() { return android.os.Build.VERSION.SDK_INT >= 31; }
@@ -12,6 +13,7 @@ class Net {
   static long num(InetAddress a) { byte[] b = a.getAddress(); return (b[0] & 255L) | (b[1] & 255L) << 8 | (b[2] & 255L) << 16 | (b[3] & 255L) << 24; }
   static void write(File d, String n, String s) { try { File t = new File(d, n + ".new"); Main.put(t, s); t.renameTo(new File(d, n)); } catch (IOException e) { } }
   InetAddress ip, gw, dns; int prefix;
+  void modem() { String b = android.os.Build.getRadioVersion(); write(out, "modem", droidmony.Identity.INSTANCE.modem(conf, b == null || b.isEmpty() ? "unknown" : b)); }
   synchronized void save() { ip = gw = dns = null; prefix = 24; try { if (lp != null) { for (LinkAddress a : lp.getLinkAddresses()) if (a.getAddress() instanceof Inet4Address && ip == null) { ip = a.getAddress(); prefix = a.getPrefixLength(); } for (RouteInfo r : lp.getRoutes()) if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address && !r.getGateway().isAnyLocalAddress()) gw = r.getGateway(); for (InetAddress d : lp.getDnsServers()) if (d instanceof Inet4Address && dns == null) dns = d; }
       // a mobile network without IPv4, or without a gateway: HarmonyOS only needs something to show, the data takes Android's way
       if (ip == null) ip = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 0, 2}); if (gw == null) gw = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 0, 1}); if (dns == null) dns = InetAddress.getByAddress(new byte[]{8, 8, 8, 8}); } catch (UnknownHostException e) { return; }

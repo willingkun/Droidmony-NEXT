@@ -24,6 +24,18 @@ object Identity {
     private const val SIGNS = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ"
     fun serial(r: Random = Random.Default) = "DRMY" + (1..12).map { SIGNS[r.nextInt(SIGNS.length)] }.joinToString("")
 
+    /** What the IMEI and MEID are made from. Empty until the user makes new ones: then the serial number is taken. They are only HarmonyOS'; the phone's own are neither read nor changed. */
+    const val IMEI = "device.imei"
+    private fun mix(s: Settings, salt: Int): ULong { var h = 14695981039346656037uL; for (c in s[IMEI].ifEmpty { s[SERIAL] }) h = (h xor c.code.toULong()) * 1099511628211uL; return (h xor salt.toULong()) * 1099511628211uL }
+    /** Fifteen digits for one of the two cards, the last one a check digit. */
+    fun imei(s: Settings, slot: Int): String {
+        var h = mix(s, slot); val d = listOf(8, 6) + (1..12).map { h = h * 6364136223846793005uL + 1442695040888963407uL; ((h shr 32) % 10uL).toInt() }
+        val sum = d.withIndex().sumOf { (i, v) -> if (i % 2 == 0) v else v * 2 / 10 + v * 2 % 10 }; return d.joinToString("") + (10 - sum % 10) % 10
+    }
+    fun meid(s: Settings, slot: Int): String { val h = mix(s, slot + 2); return "A00000" + (h xor (h shr 32)).toUInt().toString(16).uppercase().padStart(8, '0') }
+    /** What drivers/sim reads about the modem. */
+    fun modem(s: Settings, baseband: String) = "baseband=$baseband\n" + (0..1).joinToString("") { "imei$it=${imei(s, it)}\nmeid$it=${meid(s, it)}\n" }
+
     /** null if the value can be used; an empty one means "as in the firmware" (for the serial number: a new one). */
     fun wrong(key: String, v: String): Boolean { val f = field(key) ?: return true; return v.isNotEmpty() && (v.length > f.max || !f.rule.matches(v)) }
 

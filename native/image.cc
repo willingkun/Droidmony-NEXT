@@ -6,18 +6,30 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <atomic>
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
 struct Image;
 struct Node{ u64 size; u32 mode; u32 links; u64 a,b; /* where its data is: by kind of file system */ u8 layout; };
-struct Image{ const u8*d; u64 n; bool ext; u32 bs; u64 meta; u32 per,isz,dsz,first; bool wide; };
+struct Image{ int fd; u64 n; bool ext; u32 bs; u64 meta; u32 per,isz,dsz,first; bool wide;
+  u8*win[2]; u64 win_at[2]; u32 win_len[2]; int next; /* the pieces of it held now, see ip() */ };
 struct Job{ Image im; const char*skip; bool (*tell)(void*,u64 bytes,const char*name); void*arg; char err[200]; u64 bytes; u64 files; int rootlen;
   struct Seen{ u64 nid; char*path; }*seen; int nseen,cseen; };
 #define BAD(...) do{ if(!j.err[0])snprintf(j.err,sizeof j.err,__VA_ARGS__); return false; }while(0)
-template<class T> static bool get(const Image&i,u64 at,T&v){ if(at>i.n||i.n-at<sizeof v)return false; memcpy(&v,i.d+at,sizeof v); return true; }
+// An image lies in the container as a file, and some are many gigabytes: held whole (mapped), its pages counted
+// against the app, and on a phone that has just enough memory Android ended it while it unpacked one. Only two small
+// windows are read at a time, with pread; a walk of the tree alternates between its tables and its files, so there are two.
+static const u32 WINSZ=1u<<16;
+/** `len` bytes of the image at `at`, in one of the windows; null when they cannot be read. */
+static const u8* ip(Image&i,u64 at,u32 len){ if(at>i.n||i.n-at<len||len>WINSZ){ errno=EIO; return nullptr; }
+  for(int s=0;s<2;s++)if(i.win[s]&&at>=i.win_at[s]&&at+len<=i.win_at[s]+(u64)i.win_len[s])return i.win[s]+(at-i.win_at[s]);
+  int s=i.next; i.next^=1; if(!i.win[s]&&!(i.win[s]=(u8*)malloc(WINSZ)))return nullptr;
+  u64 base=at&~(u64)(WINSZ-1); if(at-base+len>WINSZ)base=at;
+  u32 want=(u32)(i.n-base<WINSZ?i.n-base:WINSZ),got=0;
+  while(got<want){ ssize_t k=pread(i.fd,i.win[s]+got,want-got,(off_t)(base+got)); if(k<0){ if(errno==EINTR)continue; got=0; break; } if(!k){ errno=EIO; break; } got+=(u32)k; }
+  i.win_at[s]=got?base:0; i.win_len[s]=got; if(at+len>i.win_at[s]+(u64)got){ if(!errno)errno=EIO; return nullptr; } return i.win[s]+(at-base); }
+template<class T> static bool get(Image&i,u64 at,T&v){ if(at>i.n||i.n-at<sizeof v)return false; const u8*p=ip(i,at,sizeof v); if(!p)return false; memcpy(&v,p,sizeof v); return true; }
 
 // ---- lz4: one block, exactly n bytes come out ----
 static bool lz4(const u8*s,const u8*se,u8*o,u32 n){ u8*w=o,*we=o+n;
@@ -27,36 +39,39 @@ static bool lz4(const u8*s,const u8*se,u8*o,u32 n){ u8*w=o,*we=o+n;
     if(m>(u32)(we-w))m=we-w; const u8*r=w-f; if(f>=16&&(u32)(we-w)>=m+16){ u8*e=w+m; do{ memcpy(w,r,16); w+=16; r+=16; }while(w<e); w=e; } else while(m--)*w++=*r++; if(w==we)return true; } return w==we; }
 
 // ---- EROFS ----
-static bool e_node(const Image&i,u64 nid,Node&o){ u64 at=i.meta+nid*32; if(nid>i.n/32)return false; u16 f,x,m; if(!get(i,at,f)||!get(i,at+2,x)||!get(i,at+4,m))return false; o.mode=m; o.layout=f>>1&7; u32 raw,v; u64 hd=f&1?64:32; if(f&1){ if(!get(i,at+8,o.size)||!get(i,at+16,raw)||!get(i,at+44,v))return false; o.links=v; } else { u16 l; if(!get(i,at+8,v)||!get(i,at+6,l)||!get(i,at+16,raw))return false; o.size=v; o.links=l; }
+static bool e_node(Image&i,u64 nid,Node&o){ u64 at=i.meta+nid*32; if(nid>i.n/32)return false; u16 f,x,m; if(!get(i,at,f)||!get(i,at+2,x)||!get(i,at+4,m))return false; o.mode=m; o.layout=f>>1&7; u32 raw,v; u64 hd=f&1?64:32; if(f&1){ if(!get(i,at+8,o.size)||!get(i,at+16,raw)||!get(i,at+44,v))return false; o.links=v; } else { u16 l; if(!get(i,at+8,v)||!get(i,at+6,l)||!get(i,at+16,raw))return false; o.size=v; o.links=l; }
   o.a=raw; o.b=at+hd+(x?12+4*(u64)(x-1):0); return true; }
 struct Out{ int fd; u8*buf; u64 cap,len; }; // into a file, or into memory
 static bool put(Out&o,const u8*p,u64 n){ if(o.fd<0){ if(o.cap-o.len<n)return false; memcpy(o.buf+o.len,p,n); o.len+=n; return true; } while(n){ ssize_t k=write(o.fd,p,n>1<<20?1<<20:n); if(k<0){ if(errno==EINTR)continue; return false; } p+=k; n-=k; o.len+=k; } return true; }
-static bool e_packed(Job&j,const Node&n,Out&o){ const Image&i=j.im; u64 h=(n.b+7)&~7ull; u16 adv; u8 alg,cl; if(!get(i,h+4,adv)||!get(i,h+6,alg)||!get(i,h+7,cl)||alg||cl&7||adv&~1u)BAD("a kind of compression that is not known here (%x %x %x)",adv,alg,cl);
+/** `len` bytes of the image at `at` to the output, in pieces no larger than a window. */
+static bool put_image(Out&o,Image&i,u64 at,u64 len){ if(at>i.n||i.n-at<len){ errno=EIO; return false; } while(len){ u64 rest=(u64)WINSZ-(at&(WINSZ-1)); u32 n=(u32)(len<rest?len:rest); const u8*p=ip(i,at,n); if(!p)return false; if(!put(o,p,n))return false; at+=n; len-=n; } return true; }
+static bool e_packed(Job&j,const Node&n,Out&o){ Image&i=j.im; u64 h=(n.b+7)&~7ull; u16 adv; u8 alg,cl; if(!get(i,h+4,adv)||!get(i,h+6,alg)||!get(i,h+7,cl)||alg||cl&7||adv&~1u)BAD("a kind of compression that is not known here (%x %x %x)",adv,alg,cl);
   u64 total=(n.size+4095)>>12; bool full=n.layout==1; u64 base=full?h+16:h+8; u64 c4=0,c2=0; if(!full){ c4=(32-base%32)/4; if(c4==8)c4=0; if(c4>total)c4=total; if(adv&1)c2=(total-c4)&~15ull; }
   static thread_local u8 out[1<<20]; bool have=false,plain=false; u64 start=0; u32 blk=0;
   auto flush=[&](u64 end)->bool{ if(!have)return true; if(end>n.size)end=n.size; if(end<=start)return true; u64 len=end-start; if(len>sizeof out)BAD("a piece of %llu bytes",(unsigned long long)len); u64 at=(u64)blk<<12; if(at>i.n||i.n-at<4096)BAD("a block outside of the image");
-    const u8*s=i.d+at,*se=s+4096; if(plain){ if(len>4096)BAD("a plain piece of %llu bytes",(unsigned long long)len); return put(o,s,len)||(snprintf(j.err,sizeof j.err,"%s",strerror(errno)),false); }
+    const u8*s=ip(i,at,4096),*se=s?s+4096:nullptr; if(!s)BAD("a block outside of the image"); if(plain){ if(len>4096)BAD("a plain piece of %llu bytes",(unsigned long long)len); return put(o,s,len)||(snprintf(j.err,sizeof j.err,"%s",strerror(errno)),false); }
     while(s<se&&!*s)s++; if(!lz4(s,se,out,len))BAD("a damaged piece"); return put(o,out,len)||(snprintf(j.err,sizeof j.err,"%s",strerror(errno)),false); };
   for(u64 k=0;k<total;k++){ u32 type,ofs,b=0; if(full){ u64 p=base+k*8; u16 a,c; if(!get(i,p,a)||!get(i,p+2,c)||!get(i,p+4,b))BAD("cut off"); type=a&3; ofs=c; }
     else { u64 p=base,l=k; u32 sh=2; if(l>=c4){ p+=c4*4; l-=c4; if(l<c2)sh=1; else { p+=c2*2; l-=c2; } } p+=l<<sh; u32 cnt=sh==2?2:16,bits=sh==2?16:14; u64 pack=p&~(u64)((cnt<<sh)-1); int at=(p-pack)>>sh; if(pack>i.n||i.n-pack<(cnt<<sh))BAD("cut off");
-      auto one=[&](int q,u32&t){ u32 pos=bits*q,v; u32 left=(cnt<<sh)-pos/8; v=0; memcpy(&v,i.d+pack+pos/8,left<4?left:4); v>>=pos&7; t=v>>12&3; return v&4095; };
-      ofs=one(at,type); if(type!=2){ memcpy(&b,i.d+pack+(cnt<<sh)-4,4); u32 nb=1; int q=at; while(q>0){ --q; u32 t,lo=one(q,t); if(t==2)q-=lo; if(q>=0)++nb; } b+=nb; } }
+      const u8*idx=ip(i,pack,cnt<<sh); if(!idx)BAD("cut off");
+      auto one=[&](int q,u32&t){ u32 pos=bits*q,v=0; u32 left=(cnt<<sh)-pos/8; memcpy(&v,idx+pos/8,left<4?left:4); v>>=pos&7; t=v>>12&3; return v&4095; };
+      ofs=one(at,type); if(type!=2){ memcpy(&b,idx+(cnt<<sh)-4,4); u32 nb=1; int q=at; while(q>0){ --q; u32 t,lo=one(q,t); if(t==2)q-=lo; if(q>=0)++nb; } b+=nb; } }
     if(type==2)continue; if(type==3||ofs>=4096)BAD("a kind of piece that is not known here"); u64 at=(k<<12)+ofs; if(!have&&at)BAD("the start is missing"); if(!flush(at))return false; have=true; start=at; blk=b; plain=type==0; }
   if(n.size&&!have)BAD("no pieces"); return flush(n.size); }
-static bool e_data(Job&j,const Node&n,Out&o){ const Image&i=j.im; if(n.layout==1||n.layout==3)return e_packed(j,n,o); if(n.layout!=0&&n.layout!=2)BAD("a layout that is not known here (%d)",n.layout); u64 tail=n.layout==2?n.size&4095:0,main=n.size-tail,at=n.a<<12;
-  if(main&&(at>i.n||i.n-at<main)||tail&&(n.b>i.n||i.n-n.b<tail))BAD("data outside of the image"); return (!main||put(o,i.d+at,main))&&(!tail||put(o,i.d+n.b,tail))||(snprintf(j.err,sizeof j.err,"%s",strerror(errno)),false); }
+static bool e_data(Job&j,const Node&n,Out&o){ Image&i=j.im; if(n.layout==1||n.layout==3)return e_packed(j,n,o); if(n.layout!=0&&n.layout!=2)BAD("a layout that is not known here (%d)",n.layout); u64 tail=n.layout==2?n.size&4095:0,main=n.size-tail,at=n.a<<12;
+  if(main&&(at>i.n||i.n-at<main)||tail&&(n.b>i.n||i.n-n.b<tail))BAD("data outside of the image"); return (!main||put_image(o,i,at,main))&&(!tail||put_image(o,i,n.b,tail))||(snprintf(j.err,sizeof j.err,"%s",strerror(errno)),false); }
 
 // ---- ext4 ----
-static bool x_node(const Image&i,u64 no,Node&o){ if(!no)return false; u64 g=(no-1)/i.per,k=(no-1)%i.per; u32 lo,hi=0; u64 d=(u64)(i.first+1)*i.bs+g*i.dsz; if(!get(i,d+8,lo)||i.wide&&!get(i,d+40,hi))return false; u64 at=((u64)hi<<32|lo)*i.bs+k*i.isz; u16 m,l; u32 s,sh,fl; if(!get(i,at,m)||!get(i,at+26,l)||!get(i,at+4,s)||!get(i,at+108,sh)||!get(i,at+32,fl)||at+100>i.n)return false; o.mode=m; o.links=l; o.size=(m&0170000)==0100000||(m&0170000)==040000?(u64)sh<<32|s:s; o.a=at+40; o.b=fl; o.layout=0; return true; }
-static bool x_tree(Job&j,u64 at,u64 room,u64 size,u64&pos,Out&o,int depth){ const Image&i=j.im; u16 mg,n,mx,dp; if(!get(i,at,mg)||!get(i,at+2,n)||!get(i,at+4,mx)||!get(i,at+6,dp)||mg!=0xf30a||n>mx||12+12*(u64)n>room||depth>5||dp>5)BAD("a damaged list of extents"); static const u8 zero[65536]={};
+static bool x_node(Image&i,u64 no,Node&o){ if(!no)return false; u64 g=(no-1)/i.per,k=(no-1)%i.per; u32 lo,hi=0; u64 d=(u64)(i.first+1)*i.bs+g*i.dsz; if(!get(i,d+8,lo)||i.wide&&!get(i,d+40,hi))return false; u64 at=((u64)hi<<32|lo)*i.bs+k*i.isz; u16 m,l; u32 s,sh,fl; if(!get(i,at,m)||!get(i,at+26,l)||!get(i,at+4,s)||!get(i,at+108,sh)||!get(i,at+32,fl)||at+100>i.n)return false; o.mode=m; o.links=l; o.size=(m&0170000)==0100000||(m&0170000)==040000?(u64)sh<<32|s:s; o.a=at+40; o.b=fl; o.layout=0; return true; }
+static bool x_tree(Job&j,u64 at,u64 room,u64 size,u64&pos,Out&o,int depth){ Image&i=j.im; u16 mg,n,mx,dp; if(!get(i,at,mg)||!get(i,at+2,n)||!get(i,at+4,mx)||!get(i,at+6,dp)||mg!=0xf30a||n>mx||12+12*(u64)n>room||depth>5||dp>5)BAD("a damaged list of extents"); static const u8 zero[65536]={};
   for(u32 k=0;k<n;k++){ u64 e=at+12+12*k; u32 l; if(!get(i,e,l))BAD("cut off"); if(dp){ u32 lo; u16 hi; if(!get(i,e+4,lo)||!get(i,e+8,hi))BAD("cut off"); if(!x_tree(j,((u64)hi<<32|lo)*i.bs,i.bs,size,pos,o,depth+1))return false; continue; }
     u16 len,hi; u32 lo; if(!get(i,e+4,len)||!get(i,e+6,hi)||!get(i,e+8,lo))BAD("cut off"); bool none=len>32768; if(none)len-=32768; u64 from=(u64)l*i.bs,b=((u64)hi<<32|lo)*i.bs,c=(u64)len*i.bs; if(from<pos)BAD("extents out of order"); if(from>=size)return true; if(from+c>size)c=size-from; if(!none&&(b>i.n||i.n-b<c))BAD("data outside of the image");
     auto gap=[&](u64 to){ while(pos<to){ u64 q=to-pos>sizeof zero?sizeof zero:to-pos; if(!put(o,zero,q))return false; pos+=q; } return true; };
-    if(!gap(from)||(none?!gap(from+c):!put(o,i.d+b,c)))BAD("%s",strerror(errno)); pos=from+c; }
+    if(!gap(from)||(none?!gap(from+c):!put_image(o,i,b,c)))BAD("%s",strerror(errno)); pos=from+c; }
   if(!depth&&pos<size){ while(pos<size){ u64 q=size-pos>sizeof zero?sizeof zero:size-pos; if(!put(o,zero,q))BAD("%s",strerror(errno)); pos+=q; } } return true; }
-static bool x_data(Job&j,const Node&n,Out&o){ if((n.mode&0170000)==0120000&&n.size<60)return put(o,j.im.d+n.a,n.size); if(n.b&0x10000000){ if(n.size>60)BAD("a file inside its own description"); return put(o,j.im.d+n.a,n.size); } if(!(n.b&0x80000))BAD("a file without extents"); u64 pos=0; return x_tree(j,n.a,60,n.size,pos,o,0); }
+static bool x_data(Job&j,const Node&n,Out&o){ if((n.mode&0170000)==0120000&&n.size<60)return put_image(o,j.im,n.a,n.size); if(n.b&0x10000000){ if(n.size>60)BAD("a file inside its own description"); return put_image(o,j.im,n.a,n.size); } if(!(n.b&0x80000))BAD("a file without extents"); u64 pos=0; return x_tree(j,n.a,60,n.size,pos,o,0); }
 
-static bool node(const Image&i,u64 n,Node&o){ return i.ext?x_node(i,n,o):e_node(i,n,o); }
+static bool node(Image&i,u64 n,Node&o){ return i.ext?x_node(i,n,o):e_node(i,n,o); }
 static bool data(Job&j,const Node&n,Out&o){ return j.im.ext?x_data(j,n,o):e_data(j,n,o); }
 
 // ---- the tree ----
@@ -90,10 +105,11 @@ static bool folder(Job&j,u64 nid,int dirfd,char*path,int len,char*in,int il,int 
 
 /** `from`: the folder in the image to begin with ("" or "system"); `as`: where it lies in HarmonyOS ("", "/vendor"), which the links need; skip: paths in HarmonyOS, each ending with 0, one more 0 at the end. "" or what went wrong. */
 static void unpack(int fd,const char*from,const char*as,const char*out,const char*skip,bool (*tell)(void*,u64,const char*),void*arg,char*err,u64*bytes){ struct stat st; Job*jp=new Job{}; Job&j=*jp; j.skip=skip; j.tell=tell; j.arg=arg; Image&i=j.im;
-  if(fstat(fd,&st)||st.st_size<4096){ strcpy(err,"no image"); delete jp; return; } i.n=st.st_size; i.d=(const u8*)mmap(nullptr,i.n,PROT_READ,MAP_SHARED,fd,0); if(i.d==MAP_FAILED){ snprintf(err,200,"mmap: %s",strerror(errno)); delete jp; return; }
-  u32 m; u16 x; u64 root=0; memcpy(&m,i.d+1024,4); memcpy(&x,i.d+1080,2); bool ok=false;
-  if(m==0xe0f5e1e2){ u16 r; u32 mb,inc; memcpy(&r,i.d+1024+14,2); memcpy(&mb,i.d+1024+40,4); memcpy(&inc,i.d+1024+80,4); if(i.d[1036]!=12||inc&~1u)snprintf(j.err,sizeof j.err,"a newer kind of EROFS (%x)",inc); else { i.bs=4096; i.meta=(u64)mb<<12; root=r; ok=true; } }
-  else if(x==0xef53){ u32 lg,inc; memcpy(&lg,i.d+1048,4); memcpy(&i.per,i.d+1064,4); memcpy(&i.first,i.d+1044,4); u16 is,ds; memcpy(&is,i.d+1112,2); memcpy(&ds,i.d+1278,2); memcpy(&inc,i.d+1120,4); i.ext=true; i.bs=lg<7?1024u<<lg:0; i.isz=is; i.wide=inc&0x80; i.dsz=i.wide?ds:32; root=2; if(!i.bs||!i.per||is<128||i.dsz<32||inc&~(u32)(0x2|0x40|0x80|0x200|0x8000|0x2000))snprintf(j.err,sizeof j.err,"a newer kind of ext4 (%x)",inc); else ok=true; }
+  if(fstat(fd,&st)||st.st_size<4096){ strcpy(err,"no image"); delete jp; return; } i.fd=fd; i.n=st.st_size;
+  const u8*h=ip(i,1024,512); if(!h){ snprintf(err,200,"read: %s",strerror(errno)); delete jp; return; }
+  u32 m; u16 x; u64 root=0; memcpy(&m,h,4); memcpy(&x,h+56,2); bool ok=false;
+  if(m==0xe0f5e1e2){ u16 r; u32 mb,inc; memcpy(&r,h+14,2); memcpy(&mb,h+40,4); memcpy(&inc,h+80,4); if(h[12]!=12||inc&~1u)snprintf(j.err,sizeof j.err,"a newer kind of EROFS (%x)",inc); else { i.bs=4096; i.meta=(u64)mb<<12; root=r; ok=true; } }
+  else if(x==0xef53){ u32 lg,inc; memcpy(&lg,h+24,4); memcpy(&i.per,h+40,4); memcpy(&i.first,h+20,4); u16 is,ds; memcpy(&is,h+88,2); memcpy(&ds,h+254,2); memcpy(&inc,h+96,4); i.ext=true; i.bs=lg<7?1024u<<lg:0; i.isz=is; i.wide=inc&0x80; i.dsz=i.wide?ds:32; root=2; if(!i.bs||!i.per||is<128||i.dsz<32||inc&~(u32)(0x2|0x40|0x80|0x200|0x8000|0x2000))snprintf(j.err,sizeof j.err,"a newer kind of ext4 (%x)",inc); else ok=true; }
   else snprintf(j.err,sizeof j.err,"not a file system that is known here");
   char path[1100],in[1100]; if(strlen(out)+strlen(from)+strlen(as)>300){ ok=false; } if(ok){ int len=snprintf(path,sizeof path,"%s%s",out,as),il=snprintf(in,sizeof in,"%s",as);
     if(*from){ // one folder of the image only
@@ -120,7 +136,10 @@ static void unpack(int fd,const char*from,const char*as,const char*out,const cha
       if(ok)folder(j,root,curfd,path,len,in,il,start_depth);
       if(curfd>=0)close(curfd);
     } }
-  munmap((void*)i.d,i.n); strcpy(err,j.err); *bytes=j.bytes; for(int k=0;k<j.nseen;k++)free(j.seen[k].path); free(j.seen); delete jp; }
+#ifdef POSIX_FADV_DONTNEED
+  posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED);
+#endif
+  free(i.win[0]); free(i.win[1]); strcpy(err,j.err); *bytes=j.bytes; for(int k=0;k<j.nseen;k++)free(j.seen[k].path); free(j.seen); delete jp; }
 
 #ifdef MAIN
 int main(int c,char**v){ char skip[2000]={},err[200]={}; int n=0; for(int k=5;k<c;k++)n+=snprintf(skip+n,sizeof skip-n-1,"%s",v[k])+1; int fd=open(v[1],O_RDONLY); u64 b=0; unpack(fd,v[2],v[3],v[4],skip,[](void*,u64,const char*){ return true; },nullptr,err,&b); printf("%llu bytes %s\n",(unsigned long long)b,err); return err[0]!=0; }

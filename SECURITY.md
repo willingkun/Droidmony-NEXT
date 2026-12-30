@@ -2,7 +2,7 @@
 
 [日本語](#セキュリティ) · [简体中文](#安全)
 
-**Reporting.** Please use [Report a vulnerability](https://github.com/NarYuki/Droidmony/security/advisories/new) on GitHub, which only the maintainer can read, and not a public issue. Useful are the version, the steps, and what an attacker gains. You will be told whether it is accepted, and when the fix is out you are named in the advisory unless you do not want that. Please keep it to yourself until then, or for 90 days at most.
+**Reporting.** Please use [Report a vulnerability](https://github.com/willingkun/Droidmony-NEXT/security/advisories/new) on GitHub, which only the maintainer can read, and not a public issue. Useful are the version, the steps, and what an attacker gains. You will be told whether it is accepted, and when the fix is out you are named in the advisory unless you do not want that. Please keep it to yourself until then, or for 90 days at most.
 
 **Versions.** Only the newest release gets fixes.
 
@@ -26,13 +26,13 @@
 BA:FE:00:34:11:29:CB:9E:5A:88:29:D2:92:98:B9:EA:DC:49:93:22:EF:5C:E5:31:9B:37:C3:40:6A:CB:4F:2B
 ```
 
-`apksigner verify --print-certs droidmony-VERSION.apk` shows it. `gh attestation verify droidmony-VERSION.apk --repo NarYuki/Droidmony` says from which commit GitHub built the file.
+`apksigner verify --print-certs droidmony-VERSION.apk` shows it. `gh attestation verify droidmony-VERSION.apk --repo willingkun/Droidmony-NEXT` says from which commit GitHub built the file.
 
 ---
 
 # セキュリティ
 
-**報告のしかた。** 公開のissueではなく、GitHubの[Report a vulnerability](https://github.com/NarYuki/Droidmony/security/advisories/new)から送ってください。読めるのは管理者だけです。バージョン、再現手順、悪用されると何が起きるかを書いてもらえると助かります。受け付けるかどうかを返信し、修正を公開するときは、希望がなければお名前を載せます。修正の公開まで、長くても90日間は、内容を公開しないでください。
+**報告のしかた。** 公開のissueではなく、GitHubの[Report a vulnerability](https://github.com/willingkun/Droidmony-NEXT/security/advisories/new)から送ってください。読めるのは管理者だけです。バージョン、再現手順、悪用されると何が起きるかを書いてもらえると助かります。受け付けるかどうかを返信し、修正を公開するときは、希望がなければお名前を載せます。修正の公開まで、長くても90日間は、内容を公開しないでください。
 
 **対象のバージョン。** 修正するのは最新のリリースだけです。
 
@@ -56,7 +56,7 @@ BA:FE:00:34:11:29:CB:9E:5A:88:29:D2:92:98:B9:EA:DC:49:93:22:EF:5C:E5:31:9B:37:C3
 
 # 安全
 
-**报告方式。** 请不要提交公开的issue，而是使用GitHub的[Report a vulnerability](https://github.com/NarYuki/Droidmony/security/advisories/new)，只有维护者可以看到。请写明版本、重现步骤，以及被利用后会造成什么影响。我们会告知是否受理；发布修复时，除非您不希望，否则会在公告中署上您的名字。在修复发布之前，请不要公开内容，最长90天。
+**报告方式。** 请不要提交公开的issue，而是使用GitHub的[Report a vulnerability](https://github.com/willingkun/Droidmony-NEXT/security/advisories/new)，只有维护者可以看到。请写明版本、重现步骤，以及被利用后会造成什么影响。我们会告知是否受理；发布修复时，除非您不希望，否则会在公告中署上您的名字。在修复发布之前，请不要公开内容，最长90天。
 
 **支持的版本。** 只有最新版本会得到修复。
 

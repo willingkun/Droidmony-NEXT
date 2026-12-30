@@ -48,7 +48,7 @@ class Power(private val l: Live, private val scope: CoroutineScope) { var ask by
         PowerButtons(d, power)
     } }
 }
-@Composable private fun RowScope.Measure(name: String, value: String) = Column(Modifier.weight(1f)) { Text(value, style = MaterialTheme.typography.titleMediumEmphasized); Text(name, style = MaterialTheme.typography.labelMedium, color = LocalContentColor.current.copy(alpha = .8f)) }
+@Composable private fun RowScope.Measure(name: String, value: String) = Column(Modifier.weight(1f)) { Text(ltr(value), style = MaterialTheme.typography.titleMediumEmphasized); Text(name, style = MaterialTheme.typography.labelMedium, color = LocalContentColor.current.copy(alpha = .8f)) }
 /** 0 to 1; the page may already know that a container starts before it says so itself. */
 fun part(g: Stage, s: State?) = if (s != null && s.stage == g) s.part else if (g == Stage.PREPARE) 0f else g.part
 @Composable fun StageBar(g: Stage, s: State?) { if (g == Stage.STOPPING) LinearWavyProgressIndicator(Modifier.fillMaxWidth()) else { val p by androidx.compose.animation.core.animateFloatAsState(part(g, s), WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "start"); LinearWavyProgressIndicator({ p }, Modifier.fillMaxWidth()) } }

@@ -3,13 +3,14 @@
 # tools/licenses.sh compares the libraries with those Gradle really puts in.
 
 = @licenses_inside_the_app
-Mesa|27.0.0-devel (Turnip, zink), 26.3.0-devel (PanVK)|MIT, BSD, BSL-1.0, CC0|Brian Paul, Intel, Red Hat, Valve, Google, Igalia, Collabora, Arm …|https://gitlab.freedesktop.org/mesa/mesa|mesa.txt|@license_mesa
-panvk-kbase-android|74878b127b|MIT, GPL-2.0 WITH Linux-syscall-note|Mesa / Panfrost & panvk-kbase-android contributors, Arm Ltd.|https://github.com/zenithblue-oss/panvk-kbase-android|panvk-kbase.txt|@license_panvk_kbase
+Mesa|27.0.0-devel|MIT, BSD, BSL-1.0, CC0|Brian Paul, Intel, Red Hat, Valve, Google, Igalia, Collabora …|https://gitlab.freedesktop.org/mesa/mesa|mesa.txt|@license_mesa
+panvk-kbase-android||MIT, GPL-2.0 WITH Linux-syscall-note|Abhay Byte, XclipseTools, panvk-kbase-android contributors, ARM Limited|https://github.com/zenithblue-oss/panvk-kbase-android|mesa.txt|@license_panvk_kbase
 OpenHarmony HUKS||Apache-2.0|Huawei Device Co., Ltd.|https://github.com/openharmony/security_huks|apache-2.0.txt|@license_openharmony_huks
 OpenHarmony Drivers Peripheral||Apache-2.0|Huawei Device Co., Ltd.|https://github.com/openharmony/drivers_peripheral|apache-2.0.txt|@license_openharmony_drivers_peripheral
 OpenHarmony Drivers Interface||Apache-2.0|Huawei Device Co., Ltd.|https://github.com/openharmony/drivers_interface|apache-2.0.txt|@license_openharmony_drivers_interface
 OpenHarmony HDF Core||BSD-3-Clause, Apache-2.0|Huawei Device Co., Ltd.|https://github.com/openharmony/drivers_hdf_core|bsd-3-hdf.txt|@license_openharmony_hdf_core
 OpenHarmony C Utils, HiLog, User Auth Framework||Apache-2.0|Huawei Device Co., Ltd.|https://github.com/openharmony|apache-2.0.txt|@license_openharmony_c_utils_hilog
+OpenHarmony Multimodal Input||Apache-2.0|Huawei Device Co., Ltd.|https://github.com/openharmony/multimodalinput_input|apache-2.0.txt|@license_openharmony_multimodalinput
 Bounds Checking Function||MulanPSL-2.0|Huawei Technologies Co., Ltd.|https://github.com/openharmony/third_party_bounds_checking_function|mulanpsl-2.0.txt|@license_bounds_checking_function
 LLVM libc++, compiler-rt|15.0.7, NDK r29|Apache-2.0 WITH LLVM-exception|LLVM Project contributors|https://llvm.org|apache-2.0-llvm.txt|@license_llvm_libc_compiler_rt
 libstdc++||GPL-3.0 WITH GCC-exception-3.1|Free Software Foundation, Inc.|https://gcc.gnu.org/onlinedocs/libstdc++/|gpl-3.0-gcc-exception.txt|@license_libstdc

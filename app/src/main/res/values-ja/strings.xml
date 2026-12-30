@@ -373,6 +373,15 @@
     <string name="all">すべて</string>
     <string name="none">ありません</string>
     <string name="packages_without_a_signature_work">未署名のHAPもインストールできます。インストール前にDroidmonyが自動で署名します。</string>
+    <string name="original_signature_kept_delivery_hint">UDIDの確認は通りましたが、署名のProfileを登録できませんでした（9568404）。</string>
+    <string name="original_signature_kept_delivery_devmode">UDIDの確認は通りましたが、署名のProfileを登録できませんでした（9568404）。開発者モードがオフです。「システム」の「開発者モード」をオンにして、HarmonyOSを再起動してからやり直してください。</string>
+    <string name="original_signature_kept_profile_hint">元の署名のままではインストールできませんでした。証明書、Profile、UDIDのどれかが合っていません。コンテナのUDIDをProfileに追加するか、リリース用の署名を使ってください。</string>
+    <string name="original_signature_kept_failed">元の署名のままではインストールできませんでした。署名はし直していません。</string>
+    <string name="ca_imported_restart">CA証明書を追加しました（%1$s）。HarmonyOSを再起動すると有効になります。</string>
+    <string name="import_trusted_ca_note">公開証明書（.cer / .pem）だけを追加できます。HarmonyOSを再起動すると有効になります。</string>
+    <string name="import_trusted_ca">信頼するルートCA証明書を追加</string>
+    <string name="keep_original_signature_note">署名済みのHAPがインストールできないとき、署名し直さずに理由を表示します。</string>
+    <string name="keep_original_signature">元の署名のままインストール</string>
 
     <!-- ==== Files ==== -->
 
@@ -464,6 +473,9 @@
     <string name="not_possible_here">使えない文字があるか、長すぎます</string>
     <string name="n_6_to_32_capitals_and">英大文字と数字で6〜32文字</string>
     <string name="make_a_new_serial_number">シリアル番号を作り直す</string>
+    <string name="make_new_imei">IMEIを作り直す</string>
+    <string name="both_imei_are_replaced">HarmonyOSの2つのIMEIとMEIDを、ランダムな番号に置き換えます。アプリからは別の機種に見えることがあります。スマホ本体のIMEIは変わりません。</string>
+    <string name="new_imei">IMEIを作り直しますか？</string>
     <string name="display">画面</string>
     <string name="size_of_the_desktop">デスクトップの広さ</string>
     <string name="large_text">文字を大きく</string>
@@ -561,6 +573,7 @@
     <string name="license_openharmony_drivers_interface">HarmonyOSがドライバを呼び出す方法の定義です。音声ドライバのヘッダーも使っています。</string>
     <string name="license_openharmony_hdf_core">HarmonyOSのドライバの土台です。ドライバを呼び出すコードの生成ツールも使っています。</string>
     <string name="license_openharmony_c_utils_hilog">HarmonyOS用の部品をビルドするときに、ヘッダーを使っています。</string>
+    <string name="license_openharmony_multimodalinput">マウスやタッチパッドの動きの速さを決める設定です。Droidmony用に変更して使っています。</string>
     <string name="license_bounds_checking_function">HarmonyOS用の部品をビルドするときに、ヘッダーを使っています。</string>
     <string name="license_llvm_libc_compiler_rt">C++の標準ライブラリと、コンパイラが使う補助ライブラリです。</string>
     <string name="license_libstdc">Mesaのビルドに使っているC++の標準ライブラリです。</string>
@@ -632,6 +645,8 @@
     <string name="that_did_not_work">初期化できませんでした: %1$s</string>
     <string name="deleting_recovery">消去しています…</string>
     <string name="droidmony_recovery">Droidmony リカバリー</string>
+    <string name="picture_in_picture">ピクチャ・イン・ピクチャ</string>
+    <string name="pip_short">PiP</string>
 
     <!-- ==== Local firmware packages & migration ==== -->
 

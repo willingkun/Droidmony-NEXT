@@ -404,6 +404,15 @@
     <string name="all">All</string>
     <string name="none">None</string>
     <string name="packages_without_a_signature_work">Packages without a signature work too: Droidmony signs them before they are installed.</string>
+    <string name="keep_original_signature">Keep original signature</string>
+    <string name="keep_original_signature_note">Do not re-sign signed HAPs when install fails; show the error instead.</string>
+    <string name="import_trusted_ca">Import trusted root CA</string>
+    <string name="import_trusted_ca_note">Public .cer/.pem certificate only; takes effect after restarting HarmonyOS.</string>
+    <string name="ca_imported_restart">CA imported (%1$s). Restart HarmonyOS to apply.</string>
+    <string name="original_signature_kept_failed">Kept original signature (not re-signed).</string>
+    <string name="original_signature_kept_profile_hint">Kept original signature (not re-signed). Cert/Profile/UDID mismatch: add this container’s UDID to the Profile or use a Release signature.</string>
+    <string name="original_signature_kept_delivery_devmode">Kept original signature (not re-signed). Profile passed UDID check, failed delivery (9568404). Developer mode is OFF — turn it on in System → Developer mode, restart HarmonyOS, and retry.</string>
+    <string name="original_signature_kept_delivery_hint">Kept original signature (not re-signed). Profile passed UDID check, failed delivery (9568404 — installd/code_sign/debug profile path or permission error).</string>
 
     <!-- ==== Files ==== -->
 
@@ -506,6 +515,9 @@
     <string name="not_possible_here">Not possible here</string>
     <string name="n_6_to_32_capitals_and">6 to 32 capitals and digits</string>
     <string name="make_a_new_serial_number">Make a new serial number</string>
+    <string name="new_imei">New IMEI?</string>
+    <string name="both_imei_are_replaced">HarmonyOS gets two new random IMEIs and MEIDs. Apps may take this for another device. The phone\'s own IMEI does not change.</string>
+    <string name="make_new_imei">Make a new IMEI</string>
     <string name="display">Display</string>
     <string name="size_of_the_desktop">Size of the desktop</string>
     <string name="large_text">Large text</string>
@@ -521,6 +533,8 @@
     <string name="as_the_model">As the model</string>
     <string name="bright_parts_of_photos_and">Bright parts of photos and films shine (on trial)</string>
     <string name="keep_the_screen_on">Keep the screen on</string>
+    <string name="pip_short">PiP</string>
+    <string name="picture_in_picture">Picture-in-picture</string>
     <string name="devices">Devices</string>
     <string name="camera">Camera</string>
     <string name="colours">Colours</string>
@@ -608,6 +622,7 @@
     <string name="license_openharmony_drivers_interface">How HarmonyOS calls its drivers, with the headers of the audio driver</string>
     <string name="license_openharmony_hdf_core">The frame of the drivers and the tool that writes their calls</string>
     <string name="license_openharmony_c_utils_hilog">Headers</string>
+    <string name="license_openharmony_multimodalinput">The settings for how fast the pointer moves. Changed for Droidmony</string>
     <string name="license_bounds_checking_function">Headers</string>
     <string name="license_llvm_libc_compiler_rt">The C++ library and what the compiler adds</string>
     <string name="license_libstdc">The C++ library Mesa is built with</string>

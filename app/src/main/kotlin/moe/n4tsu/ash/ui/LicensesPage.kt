@@ -18,7 +18,7 @@ private const val SOURCE = Release.SOURCE
 private fun text(c: Context, f: String) = c.assets.open("licenses/$f").use { it.readBytes().decodeToString() }
 private var read: List<Parts>? = null
 private fun parts(c: Context) = read ?: Licences.read(text(c, "list.txt")).also { read = it }
-private fun droidmony() = Part("Droidmony-NEXT", "", "AGPL-3.0", "NarYuki & Droidmony-NEXT", SOURCE, "agpl-3.0.txt", "@license_droidmony")
+private fun droidmony() = Part("Droidmony-NEXT", "", "AGPL-3.0", "NarYuki and contributors", SOURCE, "agpl-3.0.txt", "@license_droidmony")
 /** What list.txt says of a part: a text of res/values/strings.xml by its name, or as it stands. */
 private fun about(c: Context, s: String): String { if (!s.startsWith("@")) return s; val id = c.resources.getIdentifier(s.drop(1), "string", c.packageName); return if (id != 0) c.getString(id) else "" }
 fun web(c: Context, url: String) { try { c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: android.content.ActivityNotFoundException) {} }
@@ -27,7 +27,7 @@ fun web(c: Context, url: String) { try { c.startActivity(android.content.Intent(
 @Composable fun LicensesPage(back: () -> Unit, open: (String) -> Unit) { val c = LocalContext.current; val l = LocalLive.current; val s = MaterialTheme.colorScheme; val all = remember { parts(c) }
     Page(t(R.string.licenses), back) { p -> Column(p) {
         Surface(Modifier.fillMaxWidth(), RoundedCornerShape(36.dp), s.primaryContainer) { Column(Modifier.padding(24.dp), Arrangement.spacedBy(20.dp)) {
-            Head("Droidmony-NEXT", "AGPL-3.0 · © 2026 NarYuki & Droidmony-NEXT", { Art(R.drawable.ic_license, 64.dp, true) }); Text(t(R.string.license_droidmony), style = MaterialTheme.typography.bodyMedium)
+            Head("Droidmony-NEXT", "AGPL-3.0 · © 2026 NarYuki and contributors", { Art(R.drawable.ic_license, 64.dp, true) }); Text(t(R.string.license_droidmony), style = MaterialTheme.typography.bodyMedium)
             val h = ButtonDefaults.MediumContainerHeight; Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ open("license/own") }, modifier = Modifier.weight(1f).heightIn(h), shapes = ButtonDefaults.shapesFor(h)) { Text(t(R.string.read_it), maxLines = 1) }; FilledTonalButton({ web(c, SOURCE) }, modifier = Modifier.weight(1f).heightIn(h), shapes = ButtonDefaults.shapesFor(h)) { Text(t(R.string.source_code), maxLines = 1) } } } }
         all.forEachIndexed { g, x -> Group(about(c, x.name)) { x.list.forEachIndexed { i, q -> tap(null, q.name, listOf(q.version, q.licence).filter { it.isNotEmpty() }.joinToString(" · "), end = { Sign(R.drawable.ic_expand_more, null, Modifier.turned(), s.onSurfaceVariant) }) { open("license/$g-$i") } } } }

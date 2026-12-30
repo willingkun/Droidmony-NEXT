@@ -66,7 +66,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
     }
     /** Why this start cannot succeed, as soon as the system says so; null as long as it can. */
     @Synchronized fun fault(): Fault? { val now = SystemClock.elapsedRealtime(); if (phase != Stage.INIT || start.up || start.fault != null || now - looked < 400) return start.fault; looked = now
-        val t = more(kmsg, read); read += t.length; start.feed(t); val m = pumpMesa(); if (m.isNotEmpty()) start.driver(m); if (!Limits.gpu) start.without("no /dev/kgsl-3d0 or CSF /dev/mali0 (${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL})"); return start.fault }
+        val t = more(kmsg, read); read += t.length; start.feed(t); val m = pumpMesa(); if (m.isNotEmpty()) start.driver(m); if (!Limits.gpu) start.without("/dev/kgsl-3d0, /dev/mali0: no such device (${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL})"); return start.fault }
     /** The same after init has ended by itself; `code`: 42 and 43 are HarmonyOS' own wish to restart and to switch off. */
     @Synchronized fun over(code: Int): Fault? { while (true) { val t = more(kmsg, read); if (t.isEmpty()) break; read += t.length; start.feed(t) }; val m = pumpMesa(true); if (m.isNotEmpty()) start.driver(m); start.over(code, code == 42 || code == 43, listOf("init.log", "rt.log").flatMap { n -> Store.read(File(run, n)).lines().filter { it.isNotBlank() }.takeLast(4) }); return start.fault }
     @Synchronized private fun load() = start.load

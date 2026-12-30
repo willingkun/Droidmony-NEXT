@@ -38,6 +38,17 @@ object Signer {
         val leaf = File(dir, "app.der").readBytes(); return Keys(File(dir, "root.der").readBytes(), leaf, KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(File(dir, "app.key").readBytes())), (java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(leaf.inputStream()) as java.security.cert.X509Certificate).serialNumber)
     }
     private fun pem(b: ByteArray) = "-----BEGIN CERTIFICATE-----\n" + Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(b) + "\n-----END CERTIFICATE-----\n"
+    private fun dn(c: java.security.cert.X509Certificate): String { val raw = c.subjectX500Principal.getName(javax.security.auth.x500.X500Principal.RFC2253); val parts = mutableListOf<String>(); val cur = StringBuilder(); var esc = false; for (ch in raw) { if (esc) { cur.append(ch); esc = false } else if (ch == '\\') { esc = true; cur.append(ch) } else if (ch == ',') { parts += cur.toString().trim(); cur.clear() } else cur.append(ch) }; if (cur.isNotEmpty()) parts += cur.toString().trim(); return parts.asReversed().joinToString(", ") }
+    /** Parses public X.509 certificates (PEM or DER). */
+    fun parseCerts(bytes: ByteArray): List<java.security.cert.X509Certificate> = java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(bytes.inputStream()).filterIsInstance<java.security.cert.X509Certificate>()
+    /** Ensures public root CA certificates are present in `trusted_root_ca.json` without overwriting existing entries. */
+    fun trustRoots(dir: File, blobs: List<ByteArray>): Boolean {
+        val a = File(dir, "trusted_root_ca.json"); if (!a.isFile || blobs.isEmpty()) return false
+        @Suppress("UNCHECKED_CAST") val roots = LinkedHashMap(Json.parse(a.readText()) as Map<String, Any?>); var added = false
+        for (b in blobs) for (cert in parseCerts(b)) { val k = dn(cert); if (k.isNotEmpty() && !roots.containsKey(k)) { roots[k] = pem(cert.encoded); added = true } }
+        if (added) { val n = File(a.path + ".new"); n.writeText(Json.write(roots)); n.setReadable(true, false); try { java.nio.file.Files.move(n.toPath(), a.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) } catch (_: java.nio.file.AtomicMoveNotSupportedException) { java.nio.file.Files.move(n.toPath(), a.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) } }
+        return added
+    }
 
     /** Whether the publishers a container trusts (`dir`: its system/etc/security) include the key. */
     fun trusted(dir: File, k: Keys) = lists(dir, k) == null

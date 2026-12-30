@@ -22,9 +22,18 @@ names libutils.z.so _ZN4OHOS7RefBaseC2Ev _ZN4OHOS7RefBase12IncStrongRefEPKv
 driver() { $F -DSYSTEM_NEW -fno-sized-deallocation -c drivers/$1.cc -o $T/${1##*/}.o; $L -soname ${2##*/} --no-undefined $T/${1##*/}.o $T/libhilog.so $T/libc++.so $S/lib/libc.so -o $O/$2; }
 driver display/gralloc passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
 driver display/composer libdisplay_composer_vdi_impl.z.so
+$F -c drivers/display/motion.cc -o $T/motion.o; $L -soname libmsh_rotation.z.so --no-undefined $T/motion.o $S/lib/libc.so -o build/libmsh_rotation.z.so
 driver audio/audio libaudio_primary_impl.z.so
+driver vibrator/vibrator libhdi_vibrator_impl.z.so
+driver sensor/sensor libhdi_sensor_impl.z.so
 driver video/omx passthrough/indirect/libOMX_Core.z.so
-for f in shrink.comp across.comp down.frag all.vert; do glslangValidator -V --target-env vulkan1.1 -Os drivers/vulkan/blur/$f --vn sh_${f%.*} -o $T/$f.h > /dev/null; done
+# Keep the descriptor set in the SPIR-V and the pipeline layout in agreement.
+for f in shrink.comp across.comp down.frag; do
+  for set in 3 5; do
+    glslangValidator -DHPS_SET=$set -V --target-env vulkan1.1 -Os drivers/vulkan/blur/$f --vn sh_${f%.*}_$set -o $T/$f.$set.h > /dev/null
+  done
+done
+glslangValidator -V --target-env vulkan1.1 -Os drivers/vulkan/blur/all.vert --vn sh_all -o $T/all.vert.h > /dev/null
 $F -I$T -c drivers/vulkan/icd.cc -o $T/icd.o; $L -soname vulkan.msh.so --no-undefined $T/icd.o $T/libhilog.so $S/lib/libc.so -o $O/passthrough/vulkan.msh.so
 
 # the radio and the modem that Android already runs, Android's cameras

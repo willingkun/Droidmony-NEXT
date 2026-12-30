@@ -9,6 +9,8 @@ Each language is one file, and a browser is enough to translate it. Nothing has 
 | English, the source | [`app/src/main/res/values/strings.xml`](../app/src/main/res/values/strings.xml) |
 | Japanese | [`app/src/main/res/values-ja/strings.xml`](../app/src/main/res/values-ja/strings.xml) |
 | Chinese (Simplified) | [`app/src/main/res/values-zh-rCN/strings.xml`](../app/src/main/res/values-zh-rCN/strings.xml) |
+| Chinese (Traditional, Taiwan) | [`app/src/main/res/values-zh-rTW/strings.xml`](../app/src/main/res/values-zh-rTW/strings.xml) |
+| Arabic | [`app/src/main/res/values-ar/strings.xml`](../app/src/main/res/values-ar/strings.xml) |
 
 ## Correct a translation
 

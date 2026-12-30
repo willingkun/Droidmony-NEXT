@@ -34,6 +34,21 @@ class UpgradeTest {
         val x = Record.read(c); assertEquals("1.1", x[Record.APP]); assertFalse(Upgrade.due(x, "new")); val e = Record.events(x).single(); assertEquals("1.0", e.from); assertEquals("1.1", e.to); assertEquals(7, e.at)
         assertTrue(Upgrade.run(box, null, "1.2", "old", 8, mine = old)); assertEquals("off", r.text("system/etc/init/a.cfg")); assertEquals("firmware b", r.text("system/etc/init/b.cfg")); assertNull(r.text("vendor/etc/more")); assertEquals(2, Record.events(Record.read(c)).size) }
 
+    @Test fun rotationPlugin() {
+        val sdk = "system/lib64/platformsdk"; val agent = "$sdk/libmotion_agent.z.so"; val driver = "$sdk/libmsh_rotation.z.so"
+        val manager = "$sdk/libscreen_session_manager.z.so"; val original = "before\u0000/$agent\u0000after"
+        val withRotation = archive("rotation", files = arrayOf("phone/$driver" to "motion"))
+        for (kind in listOf("phone", "pc")) {
+            val c = firmware(kind); c.put("root/$agent", "other sensors"); c.put("root/$manager", original)
+            Firmware.adjust(c, kind, old)
+            Firmware.overlay(c, kind, null, false, mine = withRotation)
+            assertEquals("other sensors", c.text("root/$agent"))
+            assertEquals(if (kind == "phone") original.replace(agent, driver) else original, c.text("root/$manager"))
+            Firmware.overlay(c, kind, null, false, mine = old)
+            assertEquals(original, c.text("root/$manager")); assertNull(c.text("root/$driver"))
+        }
+    }
+
     /** Broken off after any number of bytes of the archive, the next start gets it right. */
     @Test fun brokenOff() { val all = new().use { it.readBytes() }; for (pass in 1..4) for (n in listOf(600, 3000, 5000, 7000, 9000, 12000)) { val c = firmware("x$pass-$n"); Firmware.adjust(c, "phone", old); born(c, "old"); val box = Upgrade.Box(c, "phone", conf("x")); var k = 0
         val cut = { if (++k == pass) object : InputStream() { var at = 0; override fun read(): Int = if (at >= n) throw IOException("no space") else if (at >= all.size) -1 else all[at++].toInt() and 255 } else ByteArrayInputStream(all) }
@@ -60,7 +75,7 @@ class UpgradeTest {
         Upgrade.run(Upgrade.Box(c, "phone", conf("d5")), e, "1.1", "new", 1, mine = new); assertEquals("my own", c.text("root/vendor/etc/fstab")); assertEquals("two", e.text("vendor/etc/fstab")); assertEquals("my b", c.text("root/system/etc/init/b.cfg")); assertEquals("off", e.text("system/etc/init/b.cfg")); assertEquals("firmware b", c.text("original/system/etc/init/b.cfg"))
         Upgrade.run(Upgrade.Box(c, "phone", conf("d5")), e, "1.2", "old", 2, mine = old); assertEquals("my b", c.text("root/system/etc/init/b.cfg")); assertEquals("firmware b", e.text("system/etc/init/b.cfg")) }
 
-    @Test fun steps() { val c = firmware("d6"); Firmware.adjust(c, "phone", old); born(c, "old"); val box = Upgrade.Box(c, "phone", conf("d6")); val did = ArrayList<Int>(); var bad = true; val s = listOf(Upgrade.Step(1) { did += 1 }, Upgrade.Step(2) { did += 2 }, Upgrade.Step(3) { did += 3; if (bad) throw IOException("three") })
+    @Test fun steps() { val c = firmware("d6"); Firmware.adjust(c, "phone", old); born(c, "old"); Record.write(c, Record.read(c).also { it[Record.LEVEL] = "1" }); val box = Upgrade.Box(c, "phone", conf("d6")); val did = ArrayList<Int>(); var bad = true; val s = listOf(Upgrade.Step(1) { did += 1 }, Upgrade.Step(2) { did += 2 }, Upgrade.Step(3) { did += 3; if (bad) throw IOException("three") })
         assertFailsWith<IOException> { Upgrade.run(box, null, "2.0", "new", 1, s, mine = new) }; assertEquals(2, Record.level(Record.read(c))); assertEquals("one", c.text("root/vendor/etc/fstab")); bad = false; assertTrue(Upgrade.run(box, null, "2.0", "new", 2, s, mine = new)); assertEquals(listOf(2, 3, 3), did); after(c); assertEquals(3, Record.level(Record.read(c)))
         assertEquals("2.0", assertFailsWith<Upgrade.Newer> { Upgrade.run(box, null, "1.0", "old", 3, s.take(1), mine = old) }.app); after(c); assertEquals(Upgrade.steps.indices.map { it + 1 }, Upgrade.steps.map { it.to }) }
 
@@ -74,11 +89,33 @@ class UpgradeTest {
 
     /** The numbers of the driver hosts are in a file of the firmware that one of ours covers. */
     @Test fun computer() { fun list(n: Int, more: String = "") = "{\"services\":[{\"name\":\"h\",\"path\":[\"/vendor/bin/hdf_devhost\",\"$n\"]}$more]}"
-        fun ours(x: String) = arrayOf("pc/chip_prod/etc/init/hdf_devhost.cfg" to "{}", "root/vendor/etc/init.msh.cfg" to list(0, ",{\"name\":\"$x\",\"path\":[\"/bin/$x\"]}"))
+        fun ours(x: String) = arrayOf("pc/chip_prod/etc/init/hdf_devhost.cfg" to "{}", "root/vendor/etc/init.msh.cfg" to list(0, ",{\"name\":\"vibrator_host\",\"path\":[\"/vendor/bin/hdf_devhost\",\"-i\",\"13\"]},{\"name\":\"sensor_host\",\"path\":[\"/vendor/bin/hdf_devhost\",\"-i\",\"12\"]},{\"name\":\"$x\",\"path\":[\"/bin/$x\"]}"))
         val a = archive("pc1", files = ours("one")); val b = archive("pc2", files = ours("two"))
         for (kept in listOf(true, false)) { val c = firmware("pc-$kept"); c.put("root/chip_prod/etc/init/hdf_devhost.cfg", list(42, ",{\"name\":\"usb_host\",\"path\":[\"/u\"]}")); Firmware.adjust(c, "pc", a); born(c, "one"); if (!kept) { File(c, "original").deleteRecursively(); File(c, "laid").delete() }
-            Upgrade.run(Upgrade.Box(c, "pc", conf("pc")), null, "1.1", "two", 1, mine = b); val t = c.text("root/vendor/etc/init.msh.cfg")!!; assertTrue("42" in t && "/bin/two" in t && "/bin/one" !in t && t.split("usb_host").size == 2, t); assertEquals("{}", c.text("root/chip_prod/etc/init/hdf_devhost.cfg")) } }
+            Upgrade.run(Upgrade.Box(c, "pc", conf("pc")), null, "1.1", "two", 1, mine = b); val t = c.text("root/vendor/etc/init.msh.cfg")!!; assertTrue("42" in t && "/bin/two" in t && "/bin/one" !in t && "vibrator_host" !in t && "sensor_host" !in t && t.split("usb_host").size == 2, t); assertEquals("{}", c.text("root/chip_prod/etc/init/hdf_devhost.cfg")) }
+        val kept = Firmware.hosts(list(42, ",{\"name\":\"vibrator_host\",\"path\":[\"/vendor/bin/hdf_devhost\",\"-i\",\"27\"]}"), list(0, ",{\"name\":\"vibrator_host\",\"path\":[\"/vendor/bin/hdf_devhost\",\"-i\",\"13\"]}"))
+        assertTrue("vibrator_host" in kept && "\"27\"" in kept && "\"13\"" !in kept, kept)
+        val keptSensor = Firmware.hosts(list(42, ",{\"name\":\"sensor_host\",\"path\":[\"/vendor/bin/hdf_devhost\",\"-i\",\"28\"]}"), list(0, ",{\"name\":\"sensor_host\",\"path\":[\"/vendor/bin/hdf_devhost\",\"-i\",\"12\"]}"))
+        assertTrue("sensor_host" in keptSensor && "\"28\"" in keptSensor && "\"12\"" !in keptSensor, keptSensor) }
 
     /** Real logs, if there are any: DROIDMONY_STARTS names files, "+" before those of starts that came through and "-" before those that did not. */
     @Test fun starts() { for (x in System.getenv("DROIDMONY_STARTS")?.split(':') ?: return) { val s = Startup(); val t = File(x.drop(1)).readText(); var was = 0f; for (c in t.chunked(9000)) { s.feed(c); s.load?.let { assertTrue(it.part >= was); was = it.part } }; s.feed(""); println("$x ${s.load} up=${s.up} ${s.fault?.kind} ${s.fault?.program} ${s.fault?.how}"); assertEquals(x[0] == '-', s.fault != null, x) } }
+
+    /** The computer's keyboard app, as 0.1 and 0.2 changed it, gets the bytes back that its signature is for. */
+    @Test fun keyboard() { val path = "root/system/app/CeliaKeyboard/CeliaKeyboard.hap"; val call = byteArrayOf(0x2d, 0x9c.toByte(), 3)
+        val code = ByteArray(3 shl 20) { (it * 7).toByte() }; "PANDA".toByteArray().copyInto(code); val names = byteArrayOf(0x3e, 1, 1, 0x7c, 4, 0x3e, 0x7b, 0x73, 0x7c, 9, 0x3e, 2, 2, 0x7c, 3); val asks = byteArrayOf(0x60, 3, 0x42, 0, 5, 5) + call + byteArrayOf(0x8b.toByte(), 0, 0x12); val o = 2000100; names.copyInto(code, o - 200); asks.copyInto(code, o - 6)
+        fun sum(b: ByteArray) = java.util.zip.Adler32().run { update(b, 12, b.size - 12); value.toInt() }
+        fun le(b: ByteArray) = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+        fun crc(b: ByteArray) = java.util.zip.CRC32().run { update(b); value }
+        le(code).putInt(8, sum(code))
+        val zip = File(d, "k.zip"); java.util.zip.ZipOutputStream(zip.outputStream()).use { z -> for ((n, b) in listOf("ets/modules.abc" to code, "module.json" to "{\"app\":{\"bundleName\":\"a.b\"},\"module\":{}}".toByteArray())) { z.putNextEntry(java.util.zip.ZipEntry(n).apply { method = 0; size = b.size.toLong(); setCrc(crc(b)) }); z.write(b); z.closeEntry() } }
+        val hap = File(d, "k.hap"); Signer.hap(zip, hap, Signer.keys(File(d, "keys"))); val whole = hap.readBytes(); val text = String(whole, Charsets.ISO_8859_1); val body = text.indexOf("PANDA")
+        fun changed(): ByteArray { val b = whole.copyOf(); byteArrayOf(0x3e, 0x7b, 0x73).copyInto(b, body + o); val c = b.copyOfRange(body, body + code.size); le(c).putInt(8, sum(c)); c.copyInto(b, body); val k = crc(c).toInt(); le(b).putInt(text.indexOf("PK\u0003\u0004") + 14, k); le(b).putInt(text.indexOf("PK\u0001\u0002") + 16, k); return b }
+        fun lies(id: String, b: ByteArray) = File(d, "$id/$path").also { it.parentFile.mkdirs(); it.writeBytes(b) }
+        assertFalse(changed().contentEquals(whole)); val c = firmware("k1"); Firmware.adjust(c, "pc", old); born(c, "old"); Record.write(c, Record.read(c).also { it[Record.LEVEL] = "1" }); val f = lies("k1", changed()); assertTrue(Upgrade.run(Upgrade.Box(c, "pc", conf("k1")), null, "1.1", "old", 1, mine = old)); assertContentEquals(whole, f.readBytes())
+        assertTrue(Firmware.keyboard(f)); assertContentEquals(whole, f.readBytes()) // as the firmware has it: stays
+        val half = changed().also { b -> whole.copyInto(b, 0, 0, body + 12) }; lies("k2", half).let { assertTrue(Firmware.keyboard(it)); assertContentEquals(whole, it.readBytes()) } // broken off before the instruction
+        val other = changed().also { it[body + 50] = 1 }; lies("k3", other).let { assertFalse(Firmware.keyboard(it)); assertContentEquals(other, it.readBytes()) } // the user has changed something else too
+        val n = firmware("k4"); val g = lies("k4", whole); Firmware.adjust(n, "pc", old); assertContentEquals(whole, g.readBytes()) // a new container: not touched
+        val base = lies("k5", changed()); val l = firmware("k6"); File(l, "root/system/app").mkdirs(); Files.createSymbolicLink(File(l, "root/system/app/CeliaKeyboard").toPath(), base.parentFile.toPath()); born(l, "old"); Record.write(l, Record.read(l).also { it[Record.LEVEL] = "1" }); Upgrade.run(Upgrade.Box(l, "pc", conf("k6")), null, "1.1", "old", 1, mine = old); assertContentEquals(changed(), base.readBytes()) }
 }

@@ -52,7 +52,7 @@ class Report(c: Context, private val say: Say, private val close: Runnable, priv
     private val row = LinearLayout(c).apply { addView(shut, LinearLayout.LayoutParams(0, -2, 1f)); addView(retry, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }) }.also { add(it, 24, below) }
 
     private val page = FrameLayout(c)
-    init { setBackgroundColor(Color.BLACK); isFillViewport = true; visibility = GONE; isClickable = true; side(false); addView(page.apply { addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) })
+    init { layoutDirection = LAYOUT_DIRECTION_LOCALE; setBackgroundColor(Color.BLACK); isFillViewport = true; visibility = GONE; isClickable = true; side(false); addView(page.apply { addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) })
         setOnApplyWindowInsetsListener { v, i -> val s = i.getInsets(WindowInsets.Type.displayCutout()); v.setPadding(s.left, s.top, s.right, s.bottom); i } }
     private fun side(wide: Boolean) { column.removeAllViews(); column.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; column.gravity = Gravity.CENTER_VERTICAL; column.addView(about, if (wide) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2)); column.addView(below, if (wide) LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(40) } else LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) }) }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); val wide = w > h && w >= dp(600); if (wide != (column.orientation == LinearLayout.HORIZONTAL)) post { side(wide) } }

@@ -9,6 +9,8 @@
 | 英語（翻訳元） | [`app/src/main/res/values/strings.xml`](../app/src/main/res/values/strings.xml) |
 | 日本語 | [`app/src/main/res/values-ja/strings.xml`](../app/src/main/res/values-ja/strings.xml) |
 | 中国語（簡体字） | [`app/src/main/res/values-zh-rCN/strings.xml`](../app/src/main/res/values-zh-rCN/strings.xml) |
+| 中国語（繁体字・台湾） | [`app/src/main/res/values-zh-rTW/strings.xml`](../app/src/main/res/values-zh-rTW/strings.xml) |
+| アラビア語 | [`app/src/main/res/values-ar/strings.xml`](../app/src/main/res/values-ar/strings.xml) |
 
 ## 訳を直す
 

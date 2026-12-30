@@ -1,0 +1,629 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Droidmony's texts in English, which all other languages are made from. How to translate: docs/translating.md -->
+<resources>
+
+    <!-- ==== Setup ==== -->
+
+    <string name="allowed">مسموح</string>
+    <string name="not_allowed">غير مسموح</string>
+    <string name="begin">ابدأ</string>
+    <string name="lift_the_limit">ارفع القيد</string>
+    <string name="next">التالي</string>
+    <string name="create_a_container">إنشاء حاوية</string>
+    <string name="done">تم</string>
+    <string name="welcome_to_droidmony">مرحبًا بك في Droidmony</string>
+    <string name="requirements">المتطلبات</string>
+    <string name="what_it_takes_to_run">ما يلزم لتشغيل HarmonyOS.</string>
+    <string name="chip">المعالج</string>
+    <!-- %1$s: name of the chip -->
+    <string name="needs_adreno_or_mali">%1$s · يتطلب معالج رسوميات Adreno أو Mali</string>
+    <!-- %1$s: version of Android -->
+    <string name="needs_12_or_newer">%1$s · يتطلب 12 أو أحدث</string>
+    <string name="kernel">النواة</string>
+    <!-- %1$s: version of the kernel -->
+    <string name="needs_4_19_or_newer">%1$s · يتطلب 4.19 أو أحدث</string>
+    <string name="free_space">المساحة المتاحة</string>
+    <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
+    <string name="needs">%1$s · المطلوب %2$s</string>
+    <string name="only_adreno_and_mali_are_supported">لا يستطيع HarmonyOS رسم شاشته إلا على معالجات الرسوميات Adreno (Snapdragon) ومعالجات Mali أو Immortalis الأحدث، بدءًا من Mali-G310 وG610 وG710.</string>
+    <string name="linux_4_19_or_newer">مطلوب Linux 4.19 أو أحدث.</string>
+    <!-- %1$s: a size, like 7 GB -->
+    <string name="creating_a_container_takes_make">إنشاء الحاوية يتطلب %1$s. وفّر بعض المساحة أولًا.</string>
+    <string name="lift_the_battery_limit">ارفع قيد البطارية</string>
+    <string name="android_stops_apps_to_save">يوقف Android التطبيقات لتوفير الطاقة، فينتهي HarmonyOS عند إطفاء الشاشة أو أثناء استخدام تطبيق آخر.</string>
+    <string name="no_limit">بلا قيود</string>
+    <string name="limited">مقيّد</string>
+    <string name="android_leaves_droidmony_running">يُبقي Android تطبيق Droidmony قيد التشغيل.</string>
+    <string name="tap_lift_the_limit_and">اضغط على «ارفع القيد» ثم اختر «سماح».</string>
+    <string name="samsungs_own_setting">إعداد Samsung الخاص</string>
+    <string name="xiaomis_own_setting">إعداد Xiaomi الخاص</string>
+    <string name="lift_the_limit_on_processes">ارفع القيد عن العمليات</string>
+    <string name="android_allows_32_child_processes">يسمح Android بـ 32 عملية فرعية لجميع التطبيقات معًا، بينما يحتاج HarmonyOS لأكثر من 100 ويتم إنهاؤه عند تجاوزها.</string>
+    <string name="what_droidmony_may_use">ما قد يستخدمه Droidmony</string>
+    <string name="all_of_it_can_be">يمكن تجاهلها جميعًا وتعديلها لاحقًا من الإعدادات.</string>
+    <string name="notifications">الإشعارات</string>
+    <string name="progress_of_a_download_and">تقدم التنزيل، وحالة الحاوية قيد التشغيل</string>
+    <string name="camera_and_microphone">الكاميرا والميكروفون</string>
+    <string name="for_the_apps_inside_harmonyos">لتطبيقات HarmonyOS</string>
+    <string name="location">الموقع</string>
+    <string name="only_for_the_name_of">فقط لمعرفة اسم Wi-Fi الذي لا يكشفه Android لأي تطبيق بدونه</string>
+    <string name="all_is_ready">كل شيء جاهز</string>
+    <string name="a_limit_is_still_on">لا يزال هناك قيد مفعّل</string>
+    <string name="next_comes_a_container_one">التالي هو حاوية: نسخة HarmonyOS مستقلة.</string>
+    <string name="android_can_stop_harmonyos_while">قد يوقف Android نظام HarmonyOS طالما القيد مفعّل. اضغط على القيد لرفعه.</string>
+    <string name="battery_limit">قيد البطارية</string>
+    <string name="limit_on_processes">قيد العمليات</string>
+    <string name="create_one_later">إنشاء واحدة لاحقًا</string>
+    <string name="never_auto_sleeping_apps">التطبيقات التي لا تدخل وضع السكون تلقائيًا</string>
+    <string name="add_droidmony_to_the_list">أضف Droidmony إلى القائمة</string>
+    <string name="background_autostart">التشغيل التلقائي في الخلفية</string>
+    <string name="switch_it_on_for_droidmony">فعّله لـ Droidmony</string>
+    <string name="disable_child_process_restrictions">تعطيل قيود العمليات الفرعية</string>
+    <string name="harmonyos_can_start_all_its">يمكن لـ HarmonyOS تشغيل جميع عملياته.</string>
+    <string name="androids_settings_have_no_switch">لا تحتوي إعدادات Android على مفتاح لذلك هنا، ويتطلب الأمر كمبيوتر مزودًا بـ adb.</string>
+    <string name="two_steps_in_androids_settings">خطوتان في إعدادات Android.</string>
+    <string name="in_software_information_tap_build">في «معلومات البرنامج»، اضغط على «رقم الإصدار» سبع مرات</string>
+    <string name="tap_os_version_seven_times">اضغط على «إصدار النظام» سبع مرات</string>
+    <string name="tap_build_number_seven_times">اضغط على «رقم الإصدار» سبع مرات</string>
+    <string name="n_1_developer_options">1. خيارات المطوّر</string>
+    <string name="on">تشغيل</string>
+    <string name="n_2_the_switch">2. المفتاح</string>
+    <string name="if_the_switch_is_not">إذا لم يكن المفتاح موجودًا</string>
+    <string name="developer_options_stay_on_switched">تبقى خيارات المطوّر مفعّلة؛ فعند إيقافها يعيد Android القيود. القيد المرفوع عبر device_config وحده لا يظهر هنا.</string>
+    <string name="copy">نسخ</string>
+    <string name="with_adb_from_a_computer">عبر adb من كمبيوتر</string>
+    <string name="copy_the_command">انسخ الأمر</string>
+    <string name="open_developer_options">افتح خيارات المطوّر</string>
+    <string name="open_about_phone">افتح «حول الهاتف»</string>
+    <!-- %1$s: number of fingers -->
+    <plurals name="that_was_fingers_swipe_with">
+        <item quantity="one">كان ذلك إصبعًا %1$s. اسحب بثلاثة أصابع.</item>
+        <item quantity="other">كان ذلك %1$s أصابع. اسحب بثلاثة أصابع.</item>
+    </plurals>
+    <string name="begin_further_to_the_left">ابدأ من جهة أقصى اليسار.</string>
+    <string name="begin_further_up_on_the">ابدأ من موضع أعلى على الشاشة.</string>
+    <string name="swipe_a_little_further_straight">اسحب لمسافة أطول قليلًا في خط مستقيم نحو اليمين.</string>
+    <string name="swipe_a_little_further_straight_practice">اسحب لمسافة أطول قليلًا في خط مستقيم نحو الأسفل.</string>
+    <string name="android_used_the_three_fingers">استخدم Android الأصابع الثلاثة لإيماءة خاصة به مثل لقطة الشاشة. انتقل إلى الزر الظاهر على الشاشة أدناه.</string>
+    <string name="open_the_menu_with_three">افتح القائمة بثلاثة أصابع</string>
+    <string name="open_the_menu_with_the">افتح القائمة بالزر</string>
+    <string name="while_harmonyos_runs_this_gesture">أثناء تشغيل HarmonyOS، تفتح هذه الإيماءة قائمة تضم لوحة المفاتيح والقفل ومفتاح الطاقة: في الوضع الرأسي اسحب للأسفل من الأعلى، وفي الأفقي من اليسار إلى اليمين.</string>
+    <string name="while_harmonyos_runs_this_button">أثناء تشغيل HarmonyOS، يفتح هذا الزر قائمة تضم لوحة المفاتيح والقفل ومفتاح الطاقة. اسحبه إلى أي مكان على الشاشة.</string>
+    <string name="done_practice">تم</string>
+    <string name="try_it_now">جرّبها الآن</string>
+    <string name="the_same_swipe_opens_the">السحب نفسه يفتح القائمة أثناء تشغيل HarmonyOS.</string>
+    <string name="the_same_button_is_there">الزر نفسه متاح أثناء تشغيل HarmonyOS.</string>
+    <string name="tap_the_round_button_on">اضغط على الزر الدائري على الشاشة.</string>
+    <string name="put_three_fingers_on_the">ضع ثلاثة أصابع على الجزء الأيسر من الشاشة واسحب إلى اليمين.</string>
+    <string name="put_three_fingers_on_the_practice">ضع ثلاثة أصابع على الجزء العلوي من الشاشة واسحب للأسفل.</string>
+    <string name="does_the_gesture_get_in">هل تعيقك الإيماءة؟</string>
+    <string name="if_three_fingers_already_do">إذا كانت الأصابع الثلاثة تنفّذ إجراءً آخر في Android مثل لقطة الشاشة، فاستخدم زرًا على الشاشة؛ ويمكن تغيير ذلك لاحقًا من الإعدادات.</string>
+    <string name="use_a_button_on_the">استخدم زرًا على الشاشة</string>
+    <string name="the_menu_is_open">القائمة مفتوحة</string>
+    <string name="these_buttons_work_while_harmonyos">تعمل هذه الأزرار أثناء تشغيل HarmonyOS.</string>
+    <string name="back">رجوع</string>
+    <string name="lock">قفل</string>
+    <string name="keyboard">لوحة المفاتيح</string>
+    <string name="meter">المؤشر</string>
+    <string name="stay_on">إبقاء الشاشة مضاءة</string>
+    <string name="close">إغلاق</string>
+
+    <!-- %1$s: name of a switch in Android's settings, in Android's language -->
+    <string name="quoted">«%1$s»</string>
+
+    <!-- ==== List of containers ==== -->
+
+    <!-- %1$s: name of the container -->
+    <string name="switch_to">التبديل إلى «%1$s»؟</string>
+    <!-- %1$s: name of the running container -->
+    <string name="is_running_it_will_be">%1$s قيد التشغيل. سيتم إيقافه بالترتيب أولًا؛ إذ يعمل نظام HarmonyOS واحد في كل مرة.</string>
+    <string name="switch_it">تبديل</string>
+    <string name="containers">الحاويات</string>
+    <!-- %1$s: a number; %2$s: number of containers -->
+    <string name="of_running">%1$s من %2$s قيد التشغيل</string>
+    <!-- %1$s: number of containers -->
+    <plurals name="containers_containers">
+        <item quantity="one">حاوية %1$s</item>
+        <item quantity="other">%1$s حاويات</item>
+    </plurals>
+    <string name="create">إنشاء</string>
+    <string name="no_container_yet">لا توجد حاوية بعد</string>
+    <string name="one_container_is_one_harmonyos">كل حاوية تمثّل نظام HarmonyOS مستقلًا بتطبيقاته وبياناته.</string>
+    <string name="create_the_first_one">أنشئ الحاوية الأولى</string>
+    <string name="frame_rate">معدل الإطارات</string>
+    <string name="memory">الذاكرة</string>
+    <string name="force_it_to_stop">فرض إيقافه؟</string>
+    <string name="what_has_not_been_saved">سيُفقد ما لم يُحفظ.</string>
+    <string name="force_stop">فرض الإيقاف</string>
+    <string name="start">تشغيل</string>
+    <string name="recovery">الاسترداد</string>
+    <string name="show">إظهار</string>
+    <string name="force">فرض</string>
+    <string name="off">إيقاف</string>
+    <string name="stopped">متوقف</string>
+    <string name="done_containers">تم</string>
+    <string name="waiting_for_the_network">بانتظار الشبكة</string>
+    <string name="under_a_minute_left">أقل من دقيقة متبقية</string>
+    <!-- %1$s: minutes -->
+    <string name="about_min_left">حوالي %1$s دقيقة متبقية</string>
+    <string name="settings">الإعدادات</string>
+
+    <!-- ==== Making a container ==== -->
+
+    <!-- %1$s: name of the other container -->
+    <string name="copy_of">نسخة من %1$s</string>
+    <string name="download_over_mobile_data">التنزيل عبر بيانات الهاتف؟</string>
+    <!-- %1$s: a size, like 7 GB -->
+    <string name="about_will_be_used_wi">سيُستخدم حوالي %1$s. يُفضّل استخدام Wi-Fi.</string>
+    <string name="download">تنزيل</string>
+    <string name="not_enough_space">المساحة غير كافية</string>
+    <string name="where_does_the_system_come">من أين يأتي النظام؟</string>
+    <string name="a_container_is_one_harmonyos">الحاوية نسخة HarmonyOS مستقلة.</string>
+    <string name="download_from_huawei">تنزيل من HUAWEI</string>
+    <string name="the_official_package_from_huaweis">الحزمة الرسمية من خادم HUAWEI</string>
+    <string name="a_saved_firmware">ملف firmware محفوظ</string>
+    <string name="choose_its_zip_file">اختر ملف zip الخاص به</string>
+    <string name="from_a_container">من حاوية</string>
+    <string name="shares_its_system_or_copies">يشارك نظامها أو ينسخه بالكامل</string>
+    <string name="which_harmonyos">أي إصدار من HarmonyOS؟</string>
+    <string name="a_phones_fits_this_screen">نسخة الهاتف تناسب هذه الشاشة؛ ونسخة الكمبيوتر توفر سطح مكتب بنوافذ.</string>
+    <string name="another_address">عنوان آخر</string>
+    <string name="a_full_package_on_a">حزمة كاملة على خادم HUAWEI</string>
+    <string name="only_addresses_of_huaweis_servers">عناوين خوادم HUAWEI فقط (dbankcdn.com, hicloud.com, huawei.com)</string>
+    <string name="choose_the_zip">اختر ملف zip</string>
+    <string name="the_full_package_update_full">الحزمة الكاملة (update_full_base.zip). تبقى كما هي.</string>
+    <string name="reading">جارٍ القراءة…</string>
+    <string name="tap_to_choose">اضغط للاختيار</string>
+    <string name="which_container">أي حاوية؟</string>
+    <string name="the_new_one_uses_its">تستخدم الحاوية الجديدة ملفات نظامها.</string>
+    <string name="what_to_copy">ماذا تريد نسخه؟</string>
+    <!-- %1$s: name of the other container -->
+    <string name="from">من «%1$s»</string>
+    <string name="system_only">النظام فقط</string>
+    <string name="starts_with_the_setup_guide">يبدأ بمعالج الإعداد</string>
+    <string name="with_apps_and_data">مع التطبيقات والبيانات</string>
+    <string name="as_it_is_now_with">بحالته الحالية مع مفاتيحه</string>
+    <!-- %1$s: name of the other container -->
+    <string name="switch_off_first">أوقف تشغيل «%1$s» أولًا.</string>
+    <string name="what_is_it_called">ما اسمها؟</string>
+    <string name="can_be_changed_at_any">يمكن تغييره في أي وقت.</string>
+    <string name="create_it_like_this">إنشاؤها بهذا الشكل؟</string>
+    <string name="the_download_goes_on_with">يستمر التنزيل والشاشة مطفأة.</string>
+    <string name="a_moment_and_it_is">لحظات وستكون جاهزة.</string>
+    <string name="name">الاسم</string>
+    <string name="system">النظام</string>
+    <string name="from_an_address">من عنوان</string>
+    <string name="copied">منسوخة</string>
+    <string name="space">المساحة</string>
+    <!-- %1$s: a size, like 7 GB -->
+    <string name="free">%1$s متاحة</string>
+    <!-- %1$s: a size, like 7 GB; %2$s: a size, like 7 GB -->
+    <string name="while_it_is_made_about">%1$s أثناء الإنشاء، وحوالي %2$s بعده</string>
+    <string name="stop">إيقاف؟</string>
+    <string name="what_has_been_made_so">سيُحذف ما تم إنشاؤه حتى الآن.</string>
+    <string name="stop_create">إيقاف</string>
+    <string name="creating_the_container">جارٍ إنشاء الحاوية</string>
+    <string name="ready">جاهزة</string>
+    <string name="could_not_be_created">تعذّر الإنشاء</string>
+    <string name="can_be_started_now">يمكن تشغيلها الآن</string>
+    <string name="stopping">جارٍ الإيقاف…</string>
+    <string name="stop_2">إيقاف</string>
+    <string name="open">فتح</string>
+    <string name="try_again">إعادة المحاولة</string>
+    <string name="goes_on_with_the_screen">يستمر مع إطفاء الشاشة أو في تطبيق آخر، ويُظهر إشعار مدى التقدم.</string>
+    <string name="log">السجل</string>
+    <string name="the_zip_cannot_be_read">لا يمكن قراءة ملف zip مباشرة من مكانه الحالي؛ احفظه في التخزين الداخلي لـ Android أولًا.</string>
+    <string name="check_the_firmware">فحص الـ firmware</string>
+    <string name="download_and_unpack">تنزيل وفك الضغط</string>
+    <string name="unpack">فك الضغط</string>
+    <string name="unpack_the_rest">فك بقية الضغط</string>
+    <string name="adapt_it_to_the_phone">مواءمته مع الهاتف</string>
+    <string name="make_the_security_chip">إنشاء شريحة الأمان</string>
+    <string name="finish">إنهاء</string>
+    <!-- %1$s: a size, like 7 GB -->
+    <string name="not_enough_space_needed">المساحة غير كافية. المطلوب: %1$s</string>
+    <string name="check">فحص</string>
+    <string name="link_the_system">ربط النظام</string>
+    <string name="prepare_its_own_files">تجهيز ملفاته الخاصة</string>
+    <string name="copy_apps_and_data">نسخ التطبيقات والبيانات</string>
+    <string name="the_system_to_build_on">النظام الأساسي المطلوب للبناء مفقود</string>
+    <string name="switch_the_device_off_first">أوقف تشغيل الجهاز أولًا</string>
+    <string name="deleting">جارٍ الحذف</string>
+    <string name="other_containers_use_this_system">تستخدم حاويات أخرى هذا النظام</string>
+    <string name="switch_it_off_first">أوقف تشغيله أولًا</string>
+    <string name="hand_over_the_files">نقل الملفات</string>
+    <string name="check_the_signature">التحقق من التوقيع</string>
+    <string name="harmonyos_installs">تثبيتات HarmonyOS</string>
+    <string name="tidy_up">تنظيف</string>
+    <string name="start_harmonyos_first">شغّل HarmonyOS أولًا</string>
+    <string name="no_hap_inside">لا يوجد ملف HAP بالداخل</string>
+    <string name="packages_without_a_signature_need">تحتاج الحزم غير الموقّعة إلى تشغيل HarmonyOS مرة أخرى</string>
+    <string name="the_same_app_is_there">التطبيق نفسه موجود بتوقيع مختلف؛ أزل تثبيته أولًا.</string>
+    <string name="android_has_too_little_free">المساحة الحرة في Android قليلة جدًا. وفّر 200 MB على الأقل ثم حاول مجددًا.</string>
+    <string name="a_file_the_container_needs">ملف تحتاجه الحاوية مفقود.</string>
+    <string name="the_files_droidmony_brings_cannot">تعذّر قراءة الملفات المرفقة مع Droidmony. أعد تثبيت Droidmony.</string>
+    <string name="an_error_came_up_during">حدث خطأ أثناء الترقية.</string>
+    <string name="droidmony_needs_an_update">يحتاج Droidmony إلى تحديث</string>
+    <!-- %1$s: version of Droidmony the container was used with; %2$s: version of Droidmony that is installed -->
+    <string name="this_container_was_used_with">استُخدمت هذه الحاوية مع Droidmony %1$s، ولا يمكن للإصدار المثبت حاليًا (%2$s) تشغيلها.\n\nحدّث Droidmony إلى %1$s أو أحدث، ثم أعد تشغيلها.</string>
+    <string name="the_container_could_not_be">تعذّرت ترقية الحاوية</string>
+    <string name="harmonyos_was_not_started_its">لم يبدأ تشغيل HarmonyOS، ولا تزال تطبيقاته وبياناته محفوظة.\n\nيبدأ «إعادة المحاولة» الترقية من البداية.</string>
+    <string name="making_containers">إنشاء الحاويات</string>
+
+    <!-- ==== Page of a container ==== -->
+
+    <string name="n_1_to_40_characters">من 1 إلى 40 حرفًا</string>
+    <!-- %1$s: name of the container -->
+    <string name="delete">حذف «%1$s»؟</string>
+    <string name="all_its_apps_data_and">سيتم حذف جميع تطبيقاتها وبياناتها ومفاتيحها، ولا يمكن التراجع عن ذلك.</string>
+    <string name="delete_device">حذف</string>
+    <string name="more">المزيد</string>
+    <string name="rename">إعادة تسمية</string>
+    <string name="duplicate">تكرار</string>
+    <!-- %1$s: seconds -->
+    <string name="started_in_s">بدأ خلال %1$s ث</string>
+    <string name="has_its_own_system_files">له ملفات نظامه الخاصة</string>
+    <!-- %1$s: name of the other container -->
+    <string name="shares_the_system_of">يشارك نظام %1$s</string>
+    <string name="on_harmonyos_screen_the_round">في شاشة HarmonyOS، يفتح الزر الدائري القائمة.</string>
+    <string name="on_harmonyos_screen_swipe_with">في شاشة HarmonyOS، اسحب بثلاثة أصابع من اليسار لفتح القائمة.</string>
+    <string name="on_harmonyos_screen_swipe_with_device">في شاشة HarmonyOS، اسحب بثلاثة أصابع من الأعلى لفتح القائمة (ومن اليسار عندما يكون مائلًا على جانبه).</string>
+    <string name="performance">الأداء</string>
+    <string name="overlay_on">تفعيل التراكب</string>
+    <string name="overlay_off">إيقاف التراكب</string>
+    <string name="network">الشبكة</string>
+    <string name="as_androids">مثل Android</string>
+    <string name="apps">التطبيقات</string>
+    <string name="install_hap">تثبيت HAP</string>
+    <string name="logs">السجلات</string>
+    <string name="root_shell">صدفة root</string>
+    <string name="open_device">فتح</string>
+    <string name="type_commands">إدخال الأوامر</string>
+    <string name="files">الملفات</string>
+    <string name="look_and_edit">عرض وتعديل</string>
+    <string name="system_device">النظام</string>
+    <string name="identity_display">الهوية، العرض، …</string>
+    <string name="about_this_container">حول هذه الحاوية</string>
+    <string name="upgraded_at_the_next_start">ستُرقّى عند التشغيل التالي</string>
+    <string name="origin_versions_upgrades">الأصل، الإصدارات، الترقيات</string>
+    <string name="storage">التخزين</string>
+    <string name="in_all">الإجمالي</string>
+    <string name="apps_and_data">التطبيقات والبيانات</string>
+    <string name="free_in_android">المتاح في Android</string>
+    <string name="mobile">بيانات الهاتف</string>
+    <string name="cable">كابل</string>
+    <string name="offline">بدون اتصال</string>
+    <string name="as_android">مثل Android</string>
+    <string name="drag_it_with_a_finger">اسحبه بإصبعك؛ والضغط يصغّره أو يكبّره.</string>
+    <string name="overlay_on_harmonyos">تراكب فوق HarmonyOS</string>
+    <string name="fps_cpu_memory_temperature_power">FPS وCPU والذاكرة والحرارة والطاقة والشبكة</string>
+    <string name="nothing_to_measure">لا شيء للقياس</string>
+    <string name="the_curves_appear_while_harmonyos">تظهر المنحنيات أثناء تشغيل HarmonyOS.</string>
+    <string name="frame_rate_device">معدل الإطارات</string>
+    <string name="network_device">الشبكة</string>
+    <string name="soc_temperature">حرارة SoC</string>
+    <string name="battery_temperature">حرارة البطارية</string>
+    <string name="power_android_included">الطاقة، شاملة Android</string>
+    <string name="not_measurable_while_plugged_in">غير قابل للقياس أثناء التوصيل بالشاحن</string>
+    <string name="memory_left_for_android">الذاكرة المتبقية لـ Android</string>
+    <string name="programs">البرامج</string>
+    <string name="off_words">إيقاف</string>
+    <string name="preparing_files">تجهيز الملفات</string>
+    <string name="starting_init">تشغيل init</string>
+    <string name="starting_services">تشغيل الخدمات</string>
+    <string name="starting_graphics">تشغيل الرسوميات</string>
+    <string name="first_picture">الصورة الأولى</string>
+    <string name="running">قيد التشغيل</string>
+    <string name="switching_off">جارٍ الإيقاف</string>
+    <string name="converting_the_container">تحويل الحاوية</string>
+    <string name="keeping_the_firmwares_originals">الإبقاء على الملفات الأصلية للـ firmware</string>
+    <string name="replacing_system_files">استبدال ملفات النظام</string>
+    <string name="adapting_harmonyos_libraries">مواءمة مكتبات HarmonyOS</string>
+    <string name="replacing_the_recoverys_files">استبدال ملفات recovery</string>
+    <string name="product_name">اسم المنتج</string>
+    <string name="model">الطراز</string>
+    <string name="brand">العلامة التجارية</string>
+    <string name="manufacturer">الشركة المصنّعة</string>
+    <string name="hardware_version">إصدار العتاد</string>
+    <string name="serial_number">الرقم التسلسلي</string>
+    <string name="as_the_camera_sees_it">كما تراه الكاميرا</string>
+    <string name="natural">طبيعي</string>
+    <string name="vivid">نابض</string>
+    <string name="bright">ساطع</string>
+    <string name="film">سينمائي</string>
+    <string name="not_recorded">غير مسجّل</string>
+    <string name="state">الحالة</string>
+    <string name="update_droidmony_to_start_this">حدّث Droidmony لتشغيل هذه الحاوية.</string>
+    <string name="the_next_start_upgrades_the">يقوم التشغيل التالي بترقية ملفات النظام لتتوافق مع إصدار Droidmony المثبت حاليًا، وتبقى التطبيقات والبيانات كما هي.</string>
+    <string name="system_files">ملفات النظام</string>
+    <string name="from_a_newer_droidmony">من إصدار أحدث من Droidmony</string>
+    <string name="upgrade_waiting">بانتظار الترقية</string>
+    <string name="up_to_date">محدّث</string>
+    <string name="for_droidmony">لـ Droidmony</string>
+    <string name="format_of_the_container">تنسيق الحاوية</string>
+    <!-- %1$s: a number -->
+    <string name="version">الإصدار %1$s</string>
+    <string name="last_upgrade">آخر ترقية</string>
+    <string name="result">النتيجة</string>
+    <string name="failed">فشل</string>
+    <string name="time">الوقت</string>
+    <string name="creation">الإنشاء</string>
+    <string name="created">تاريخ الإنشاء</string>
+    <string name="droidmony_at_that_time">إصدار Droidmony وقتها</string>
+    <string name="made_by">أُنشئت بواسطة</string>
+    <string name="package_file">ملف الحزمة</string>
+    <!-- %1$s: name of the other container -->
+    <string name="system_of">نظام «%1$s»</string>
+    <!-- %1$s: name of the other container -->
+    <string name="copy_of_about">نسخة من «%1$s»</string>
+    <string name="android_at_that_time">إصدار Android وقتها</string>
+    <string name="its_kernel">نواته</string>
+    <string name="firmware">Firmware</string>
+    <string name="model_about">الطراز</string>
+    <string name="model_numbers">أرقام الطراز</string>
+    <string name="package_it">الحزمة</string>
+    <string name="upgrades">الترقيات</string>
+    <string name="there_has_been_no_upgrade">لم تتم أي ترقية منذ إنشائها.</string>
+
+    <!-- ==== Apps of a container ==== -->
+
+    <string name="uninstall">إزالة التثبيت؟</string>
+    <string name="uninstall_apps">إزالة التثبيت</string>
+    <string name="refresh">تحديث</string>
+    <string name="install_hap_apps">تثبيت HAP</string>
+    <string name="harmonyos_is_not_running">HarmonyOS غير قيد التشغيل</string>
+    <string name="its_own_bundle_manager_installs">مدير الحزم الخاص به يثبّت التطبيقات، لذا يجب أن يكون قيد التشغيل.</string>
+    <string name="no_list">لا توجد قائمة</string>
+    <string name="search">بحث</string>
+    <string name="added">مضافة</string>
+    <string name="all">الكل</string>
+    <string name="none">لا شيء</string>
+    <string name="packages_without_a_signature_work">الحزم غير الموقّعة تعمل أيضًا؛ إذ يوقّعها Droidmony قبل تثبيتها.</string>
+
+    <!-- ==== Files ==== -->
+
+    <!-- %1$s: a number -->
+    <string name="added_files">تمت إضافة %1$s</string>
+    <string name="add_a_file_to_this">إضافة ملف إلى هذا المجلد</string>
+    <string name="not_readable">غير قابل للقراءة</string>
+    <string name="discard_the_changes">تجاهل التغييرات؟</string>
+    <string name="discard">تجاهل</string>
+    <!-- %1$s: name of the file -->
+    <string name="delete_files">حذف «%1$s»؟</string>
+    <string name="saved">تم الحفظ</string>
+    <string name="saved_most_files_are_read">تم الحفظ؛ تُقرأ معظم الملفات عند التشغيل التالي.</string>
+    <string name="save">حفظ</string>
+    <string name="save_to_android">حفظ في Android</string>
+    <string name="back_to_the_original">العودة إلى الأصل</string>
+    <string name="restored">تمت الاستعادة</string>
+    <!-- %1$s: name of the container -->
+    <string name="shared_with_another_container_saving">مشترك مع حاوية أخرى. الحفظ يمنح «%1$s» نسخة خاصة به.</string>
+    <!-- %1$s: number of other containers; %2$s: name of the container -->
+    <plurals name="other_containers_use_the_system">
+        <item quantity="one">تستخدم حاوية أخرى (%1$s) نظام «%2$s». قد يؤثر ما تغيّره هناك أيضًا.</item>
+        <item quantity="other">تستخدم %1$s حاويات أخرى نظام «%2$s». قد يؤثر ما تغيّره هناك أيضًا.</item>
+    </plurals>
+    <string name="not_a_text_to_edit">ليس نصًا قابلًا للتعديل</string>
+    <string name="it_can_be_taken_out">يمكن نقله إلى Android عبر القائمة.</string>
+
+    <!-- ==== Logs ==== -->
+
+    <string name="runtime">Runtime</string>
+    <string name="helper">Helper</string>
+    <string name="crashes">الأعطال</string>
+    <string name="all_logs_are_saved">تم حفظ جميع السجلات</string>
+    <!-- %1$s: what the system said -->
+    <string name="could_not_be_saved">تعذّر الحفظ: %1$s</string>
+    <!-- %1$s: name of the log -->
+    <string name="clear_the_log">مسح سجل «%1$s»؟</string>
+    <string name="this_cannot_be_undone">لا يمكن التراجع عن هذا الإجراء.</string>
+    <string name="clear">مسح</string>
+    <string name="go_on">متابعة</string>
+    <string name="pause">إيقاف مؤقت</string>
+    <string name="save_all_logs">حفظ جميع السجلات</string>
+    <string name="stop_recording_harmonyos_log">إيقاف تسجيل سجل HarmonyOS</string>
+    <string name="always_record_harmonyos_log">تسجيل سجل HarmonyOS دائمًا</string>
+    <string name="off_from_the_next_start">متوقف من التشغيل التالي</string>
+    <string name="harmonyos_log_is_now_written">يتم الآن كتابة سجل HarmonyOS في ملف، ويستهلك ذلك قدرًا بسيطًا من الطاقة.</string>
+    <string name="save_what_is_shown">حفظ المعروض</string>
+    <string name="last_start">آخر تشغيل</string>
+    <!-- %1$s: how many starts ago -->
+    <string name="before">قبل %1$s</string>
+    <string name="filter">تصفية</string>
+    <string name="empty">فارغ</string>
+    <string name="info">معلومات</string>
+    <string name="warnings">تحذيرات</string>
+    <string name="errors">أخطاء</string>
+    <string name="no_crash_reports">لا توجد تقارير أعطال</string>
+    <string name="the_log_is_empty">السجل فارغ</string>
+    <string name="harmonyos_log_is_kept_when">يُحتفظ بسجل HarmonyOS عند إيقافه من Droidmony، وللاحتفاظ به بعد الأعطال أيضًا اختر «تسجيل سجل HarmonyOS دائمًا» من القائمة.</string>
+
+    <!-- ==== Network ==== -->
+
+    <string name="what_harmonyos_sees">ما يراه HarmonyOS</string>
+    <string name="from_the_last_start_it">منذ آخر تشغيل، ويتم تحديثه أثناء تشغيل HarmonyOS.</string>
+    <string name="connection">الاتصال</string>
+    <string name="none_net">بدون</string>
+    <string name="address">العنوان</string>
+    <string name="these_change_what_harmonyos_displays">تغيّر هذه الخيارات ما يعرضه HarmonyOS ويعتقد أنه متصل به، بينما يستمر مرور البيانات عبر اتصال Android الفعلي. يأخذ «تلقائي» قيم Android.</string>
+    <string name="connection_net">الاتصال</string>
+    <string name="show_as">إظهار كـ</string>
+    <string name="auto">تلقائي</string>
+    <string name="wi_fi_name">اسم Wi-Fi</string>
+    <string name="n_32_bytes_at_most">32 بايت كحد أقصى</string>
+    <string name="a_new_wi_fi_name">يسري اسم Wi-Fi الجديد من التشغيل التالي.</string>
+    <string name="network_name">اسم الشبكة</string>
+    <string name="too_long">طويل جدًا</string>
+    <string name="kind">النوع</string>
+    <string name="signal">الإشارة</string>
+    <string name="back_to_androids_values">العودة إلى قيم Android</string>
+    <string name="test">اختبار</string>
+    <string name="the_speed_test_loads_about">يحمّل اختبار السرعة حوالي 25 MB من speed.cloudflare.com ويرسل 5 MB.</string>
+    <string name="name_lookup">تحليل الأسماء</string>
+    <string name="delay">التأخير</string>
+    <string name="internet">الإنترنت</string>
+    <string name="from_inside_harmonyos">من داخل HarmonyOS</string>
+    <string name="connection_2">الاتصال</string>
+    <string name="upload">الرفع</string>
+    <string name="speed">السرعة</string>
+
+    <!-- ==== System of a container ==== -->
+
+    <string name="new_serial_number">رقم تسلسلي جديد؟</string>
+    <string name="harmonyos_makes_its_device_number">يولّد HarmonyOS رقم جهازه منه؛ وقد تعتبره التطبيقات جهازًا آخر، وقد يطلب حساب HUAWEI تسجيل الدخول مجددًا.</string>
+    <string name="make_a_new_one">إنشاء رقم جديد</string>
+    <string name="harmonyos_is_running_identity_display">HarmonyOS قيد التشغيل. تسري الهوية والعرض والمعاملات من التشغيل التالي.</string>
+    <string name="identity">الهوية</string>
+    <string name="empty_as_in_the_firmware">فارغ: كما في الـ firmware.</string>
+    <string name="not_possible_here">غير متاح هنا</string>
+    <string name="n_6_to_32_capitals_and">من 6 إلى 32 حرفًا كبيرًا ورقمًا</string>
+    <string name="make_a_new_serial_number">إنشاء رقم تسلسلي جديد</string>
+    <string name="display">العرض</string>
+    <string name="size_of_the_desktop">حجم سطح المكتب</string>
+    <string name="large_text">نص كبير</string>
+    <string name="usual">عادي</string>
+    <string name="wide">عريض</string>
+    <string name="widest">الأعرض</string>
+    <string name="full_screen">ملء الشاشة</string>
+    <string name="also_beside_the_camera">وكذلك بجانب الكاميرا</string>
+    <string name="glass">زجاجي</string>
+    <string name="full">كامل</string>
+    <string name="less">أقل</string>
+    <string name="least">الأقل</string>
+    <string name="as_the_model">كما في الطراز</string>
+    <string name="bright_parts_of_photos_and">إبراز الأجزاء المضيئة في الصور والفيديو (تجريبي)</string>
+    <string name="keep_the_screen_on">إبقاء الشاشة مضاءة</string>
+    <string name="devices">الأجهزة</string>
+    <string name="camera">الكاميرا</string>
+    <string name="colours">الألوان</string>
+    <string name="strength">الشدة</string>
+    <string name="microphone">الميكروفون</string>
+    <string name="volume_keys_for_harmonyos">أزرار الصوت لـ HarmonyOS</string>
+    <string name="its_volume_is_its_own">مستوى صوته مستقل ضمن حدود Android</string>
+    <string name="time_system">الوقت</string>
+    <string name="time_zone">المنطقة الزمنية</string>
+    <!-- %1$s: name of a time zone -->
+    <string name="as_androids_system">مثل Android: %1$s</string>
+    <string name="deeper">أعمق</string>
+    <string name="parameters">المعاملات</string>
+    <string name="the_original_of_a_changed">يُحتفظ بالأصل لأي ملف يتم تعديله</string>
+    <string name="developer_mode">وضع المطوّر</string>
+    <string name="from_the_next_start">من التشغيل التالي</string>
+    <string name="huaweis_own_recovery_restart_factory">وضع recovery الخاص بـ HUAWEI: إعادة التشغيل، ضبط المصنع.</string>
+    <string name="start_into_recovery">التشغيل إلى recovery</string>
+    <string name="set_now_and_at_each">تعيين الآن وفي كل تشغيل</string>
+    <string name="counts_from_the_next_start">يسري من التشغيل التالي</string>
+    <string name="cancel">إلغاء</string>
+    <string name="parameter">المعامل</string>
+    <string name="value">القيمة</string>
+    <string name="add">إضافة</string>
+    <string name="changed_by_you">عدّلته أنت</string>
+    <string name="listed_while_harmonyos_runs">يُعرض أثناء تشغيل HarmonyOS.</string>
+
+    <!-- ==== Root shell ==== -->
+
+    <string name="copy_all">نسخ الكل</string>
+    <string name="new_shell">صدفة جديدة</string>
+    <string name="the_shell_runs_inside_it">تعمل الصدفة بداخلها بصلاحيات root.</string>
+    <string name="the_shell_has_ended_open">انتهت الصدفة. افتحها مجددًا</string>
+    <string name="paste">لصق</string>
+
+    <!-- ==== Settings of Droidmony ==== -->
+
+    <!-- %1$s: version of Droidmony -->
+    <string name="version_settings">الإصدار %1$s</string>
+    <string name="start_the_last_container_with">تشغيل آخر حاوية مع التطبيق</string>
+    <string name="menu_over_harmonyos">القائمة فوق HarmonyOS</string>
+    <string name="if_three_fingers_already_do_settings">إذا كانت الأصابع الثلاثة تنفّذ إجراءً آخر في Android، فاختر الزر؛ ويمكن سحبه إلى أي مكان على الشاشة.</string>
+    <string name="open_it_with">فتحها عبر</string>
+    <string name="n_3_fingers">3 أصابع</string>
+    <string name="button">زر</string>
+    <string name="both">كلاهما</string>
+    <string name="androids_permissions">أذونات Android</string>
+    <string name="location_is_only_for_the">الموقع مخصص فقط لمعرفة اسم شبكة Wi-Fi؛ إذ لا يكشفه Android لأي تطبيق بدونه.</string>
+    <string name="limited_harmonyos_can_stop_with">مقيّد: قد يتوقف HarmonyOS عند إطفاء الشاشة</string>
+    <string name="limited_harmonyos_can_end_halfway">مقيّد: قد ينتهي HarmonyOS في منتصف الطريق</string>
+    <string name="name_of_the_wi_fi">اسم Wi-Fi</string>
+    <string name="all_in_androids_settings">الكل في إعدادات Android</string>
+    <string name="about_droidmony">حول Droidmony</string>
+    <string name="runs_harmonyos_own_programs_as">يشغّل برامج HarmonyOS الأصلية كعمليات عادية لتطبيق Android؛ دون آلة افتراضية ودون root. الـ firmware خاص بـ HUAWEI وليس جزءًا من التطبيق، والتطبيق غير مطوّر أو معتمد من HUAWEI.</string>
+    <string name="licenses">التراخيص</string>
+    <string name="go_through_the_setup_again">إعادة خطوات الإعداد</string>
+
+    <!-- ==== Licenses ==== -->
+
+    <string name="read_it">اقرأه</string>
+    <string name="source_code">الشيفرة المصدرية</string>
+    <string name="license_droidmony">Droidmony برمجية مفتوحة المصدر صادرة بموجب رخصة GNU Affero General Public License v3.0. يمكنك استخدامها وتعديلها ومشاركتها وفق شروط تلك الرخصة، وتأتي دون أي ضمان.</string>
+    <string name="licenses_inside_the_app">داخل التطبيق</string>
+    <string name="license_mesa">Turnip وzink وEGL وOpenGL ES: تعريفات GPU، معدّلة لصالح Droidmony</string>
+    <string name="license_openharmony_huks">مخزن المفاتيح، معدّل لصالح Droidmony</string>
+    <string name="license_openharmony_drivers_peripheral">رمز PIN ومصادقة المستخدم، معدّلة لصالح Droidmony</string>
+    <string name="license_openharmony_drivers_interface">كيفية استدعاء HarmonyOS لتعريفاته، مع ترويسات تعريف الصوت</string>
+    <string name="license_openharmony_hdf_core">إطار التعريفات والأداة التي تكتب استدعاءاتها</string>
+    <string name="license_openharmony_c_utils_hilog">ترويسات</string>
+    <string name="license_openharmony_multimodalinput">إعدادات سرعة حركة المؤشر، معدّلة لصالح Droidmony</string>
+    <string name="license_bounds_checking_function">ترويسات</string>
+    <string name="license_llvm_libc_compiler_rt">مكتبة ++C وما يضيفه المصرّف</string>
+    <string name="license_libstdc">مكتبة ++C التي بُنيت عليها Mesa</string>
+    <string name="license_musl">ترويسات مكتبة C</string>
+    <string name="license_linux">ترويسات النواة وتعريف Adreno</string>
+    <string name="license_vulkan_headers">ترويسات</string>
+    <string name="license_material_symbols">الأيقونات في الصفحات</string>
+    <string name="license_android_robot">في أيقونة التطبيق، معدّلة. تم إعادة إنتاج روبوت Android أو تعديله من عمل أنشأته وشاركته Google ويُستخدم وفق شروط رخصة Creative Commons 3.0 Attribution.</string>
+    <string name="licenses_libraries">المكتبات</string>
+
+    <!-- ==== Buttons and other things that are on many pages ==== -->
+
+    <string name="later">لاحقًا</string>
+    <string name="change">تغيير</string>
+
+    <!-- ==== Over HarmonyOS' screen: menu, keyboard, upgrade, failure, sleep ==== -->
+
+    <string name="network_menu">الشبكة</string>
+    <string name="off_menu">إيقاف</string>
+    <string name="all_about_this_container">كل ما يخص هذه الحاوية</string>
+    <string name="apps_files_system">التطبيقات، الملفات، النظام</string>
+    <string name="switch_harmonyos_off">إيقاف تشغيل HarmonyOS؟</string>
+    <string name="it_is_shut_down_in">سيتم إيقافه بالترتيب.</string>
+    <string name="switch_off">إيقاف التشغيل</string>
+    <string name="on_screen_keyboard">لوحة مفاتيح على الشاشة</string>
+    <string name="menu">القائمة</string>
+    <!-- %1$s: temperature, like 31.5℃ -->
+    <string name="battery">البطارية %1$s</string>
+    <string name="plugged_in">متصل بالشاحن</string>
+    <string name="try_again_report">إعادة المحاولة</string>
+    <string name="upgrading_the_container">جارٍ ترقية الحاوية</string>
+    <!-- %1$s: version of Droidmony -->
+    <string name="harmonyos_system_files_are_being">يتم تحديث ملفات نظام HarmonyOS لتتوافق مع Droidmony %1$s، وتبقى التطبيقات والبيانات كما هي.\n\nسيبدأ HarmonyOS تلقائيًا بعد ذلك.</string>
+    <!-- %1$s: files in all; %2$s: files done -->
+    <plurals name="of_files">
+        <item quantity="one">%2$s من %1$s ملف</item>
+        <item quantity="other">%2$s من %1$s ملفات</item>
+    </plurals>
+    <string name="cause">السبب</string>
+    <!-- %1$s: name of the container -->
+    <string name="is_asleep_double_tap_to">%1$s في وضع السكون. انقر مرتين لإيقاظه</string>
+    <!-- %1$s: name of the container -->
+    <string name="is_asleep">%1$s في وضع السكون</string>
+    <string name="slide_to_wake">اسحب للإيقاظ</string>
+    <string name="running_container">الحاوية قيد التشغيل</string>
+
+    <!-- ==== Recovery ==== -->
+
+    <string name="restart_harmonyos">إعادة تشغيل HarmonyOS</string>
+    <string name="factory_reset">إعادة ضبط المصنع</string>
+    <string name="turn_developer_options_off">إيقاف خيارات المطوّر</string>
+    <string name="switch_off_recovery">إيقاف التشغيل</string>
+    <string name="developer_options_are_off">خيارات المطوّر متوقفة.</string>
+    <string name="all_apps_accounts_photos_and">سيتم حذف جميع التطبيقات والحسابات والصور والملفات داخل الحاوية، ولا يمكن التراجع عن ذلك. لن يتم المساس ببيانات Android.</string>
+    <string name="delete_everything">حذف كل شيء</string>
+    <string name="done_harmonyos_starts_like_a">تم. سيبدأ HarmonyOS كجهاز جديد.</string>
+    <!-- %1$s: what the system said -->
+    <string name="that_did_not_work">لم ينجح ذلك: %1$s</string>
+    <string name="deleting_recovery">جارٍ الحذف…</string>
+    <string name="droidmony_recovery">استرداد Droidmony</string>
+
+    <string name="pip_short">نافذة مصغّرة</string>
+    <string name="picture_in_picture">نافذة ضمن النافذة</string>
+</resources>
