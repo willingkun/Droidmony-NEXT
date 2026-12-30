@@ -1,6 +1,7 @@
 // msh phone runtime: runs HarmonyOS' arm64 programs as ordinary processes of an Android app. No VM, no root.
 // Freestanding (no libc: it lives inside processes that have their own), general registers only (the entry does not save SIMD).
 #pragma once
+extern bool skip_dma_buf_names;
 typedef unsigned long u64; typedef long i64; typedef unsigned int u32; typedef int i32; typedef unsigned short u16; typedef unsigned char u8; typedef signed char i8;
 #define RT_BASE 0x2000000000ul   // link address; the seccomp filter lets calls from here through
 #define RT_END  0x2000400000ul

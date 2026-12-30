@@ -36,6 +36,9 @@ extern "C" void rt_main(u64*sp){ int argc=(int)sp[0]; char**av=(char**)(sp+1); i
   prog=av[2]; Img m,in; in.entry=0; int e=load(av[2],m,false); if(e)die("msh: %s: error %d",av[2],(u64)(i64)-e); if(m.interp[0]&&(e=load(m.interp,in,true)))die("msh: %s: error %d",m.interp,(u64)(i64)-e);
   int gc=argc-3; u64 nv=1+gc+1+ne+1+na*2; u64*v=(u64*)(((u64)__builtin_alloca(nv*8+32)+15)&~15ul); u64*w=v; *w++=gc; for(int i=0;i<gc;i++)*w++=(u64)av[3+i]; *w++=0; for(int i=0;i<ne;i++)*w++=(u64)ev[i]; *w++=0;
   for(int i=0;i<na;i++){ u64 k=aux[i*2],x=aux[i*2+1]; if(k==3)x=m.phdr; else if(k==5)x=m.phnum; else if(k==7)x=in.entry?in.base:0; else if(k==9)x=m.entry; else if(k==31)x=(u64)av[2]; else if(k>=11&&k<=14)x=0; else if(k==23)x=0; *w++=k; *w++=x; }
+  // Read the host release before the guest sees the emulated uname in sys.cc.
+  char uts[6][65];
+  if(!sc(160,(u64)uts))skip_dma_buf_names=pre(uts[2],"4.19.");
   arena_attach(); if(token&&arena_have())ids.token=token; if(first){ if(!arena_have())die("msh: start `msh -d ROOT` first"); A->init_pid=mypid(); } if(!inherited)sc(49,(u64)root);
   { const char*n=av[2]; for(const char*q=n;*q;q++)if(*q=='/')n=q+1; sc(N_prctl,15,(u64)n); }
   install_sigsys(); if(!inherited&&(e=install_filter()))die("msh: seccomp: error %d",(u64)(i64)-e);

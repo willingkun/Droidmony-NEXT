@@ -42,5 +42,10 @@ static bool input_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){ if(((cmd>>8)&255)!='E')re
 // 修复 debug 签名 HAP 安装失败（上游 #89）：Android seccomp/SELinux 可能返回 EACCES(-13) 而非 ENOTTY(-25)，仅放行 /memfd:code_sign
 static bool is_memfd_named(u64 fd,const char*want){ char l[48]="/proc/self/fd/",t[24],g[64]; char*w=l+14; int k=0; u64 v=fd; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; *w=0; i64 n=sc(N_readlinkat,-100,(u64)l,(u64)g,63); if(n<=0)return false; g[n]=0; return pre(g,want); }
 bool dev_yes(u64 fd){ return is_memfd_named(fd,"/memfd:code_sign"); }
-bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){ if(qos_ioctl(cmd,arg,r))return true; if(input_ioctl(fd,cmd,arg,r))return true; if(cmd==0x40806685||cmd==0x408066c8){ seal(fd); r=0; return true; } if(cmd==0x80086601){ u64 v=0; sc(29,fd,cmd,(u64)&v); u8 c; if(sc(10,fd,(u64)"user.msh.sealed",(u64)&c,1)==1)v|=0x100000; *(u32*)arg=(u32)v; r=0; return true; } if(cmd==0xc0046686){ r=-61; return true; }
+bool skip_dma_buf_names;
+bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){
+  // Some 4.19 backports (OnePlus 6, 2f73795de38e) take name_lock twice in
+  // dma_buf_set_name. Ignore both sizes of this optional label, never SYNC.
+  if(skip_dma_buf_names&&(cmd==0x40046201||cmd==0x40086201)){ r=0; return true; }
+  if(qos_ioctl(cmd,arg,r))return true; if(input_ioctl(fd,cmd,arg,r))return true; if(cmd==0x40806685||cmd==0x408066c8){ seal(fd); r=0; return true; } if(cmd==0x80086601){ u64 v=0; sc(29,fd,cmd,(u64)&v); u8 c; if(sc(10,fd,(u64)"user.msh.sealed",(u64)&c,1)==1)v|=0x100000; *(u32*)arg=(u32)v; r=0; return true; } if(cmd==0xc0046686){ r=-61; return true; }
   if(binder_ioctl(fd,cmd,arg,r))return true; if(((cmd>>8)&255)!=0x77)return false; switch(cmd&255){ case 5: r=(arg&2)?0:sc(25,fd,1033,0x10); return true; case 1: case 7: case 8: r=0; return true; case 3: r=sc(N_ftruncate,fd,arg); return true; case 4:{ u32 st[32]; r=sc(N_fstat,fd,(u64)st); if(!r)r=*(i64*)&st[12]; return true; } case 6:{ i64 k=sc(25,fd,1034,0); r=k>0&&(k&0x10)?5:7; return true; } } return false; }
