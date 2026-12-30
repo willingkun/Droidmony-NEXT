@@ -54,7 +54,7 @@ static bool fences(){
   Xl.lock();
   bool ok=false;
   if(!X.tl&&!X.use_source&&__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)<0){
-    if(X.kgsl<0)X.kgsl=open(/dev/kgsl-3d0,O_RDWR|O_CLOEXEC);
+    if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC);
     if(X.kgsl<0){
       if(kb_start(X.mali)){ __atomic_store_n(&X.tl,~0u,__ATOMIC_RELEASE); ok=true; }
     } else {
