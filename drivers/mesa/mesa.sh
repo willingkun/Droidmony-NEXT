@@ -1,9 +1,9 @@
 #!/bin/sh
 # builds Mesa's drivers for HarmonyOS: Turnip (Vulkan for Adreno on /dev/kgsl-3d0), output build/vulkan.tu.so, and EGL with OpenGL ES on top of whatever Vulkan
 # the system has (zink), output build/gles/*.so: HarmonyOS' web engine draws with nothing else, and Huawei's own driver only knows its own chip
-#   MESA=GIT_CHECKOUT sh drivers/mesa/mesa.sh       (Mesa 27.0.0-devel, commit 3942883ac0861246d0e275082177530b51612afc)
+#   MESA=GIT_CHECKOUT sh drivers/mesa/mesa.sh       (Mesa 27.0.0-devel, commit 2f8478ce085dfefc005033b0a0aa5eceab3844e6)
 # Needed: meson, ninja, bison, flex, python3 with mako and pyyaml, Rust's rust-lld, and the headers (tools/sysroot.sh)
-set -e; cd "$(dirname "$0")"; H=$PWD; R=$(cd "$H/../.." && pwd); cd "$R"; . tools/env.sh; cd "$H"; S=$(cd "$SYSROOT" && pwd); W=${MESA_BUILD:-$(cd "$R" && mkdir -p build/mesa && cd build/mesa && pwd)}; COMMIT=3942883ac0861246d0e275082177530b51612afc
+set -e; cd "$(dirname "$0")"; H=$PWD; R=$(cd "$H/../.." && pwd); cd "$R"; . tools/env.sh; cd "$H"; S=$(cd "$SYSROOT" && pwd); W=${MESA_BUILD:-$(cd "$R" && mkdir -p build/mesa && cd build/mesa && pwd)}; COMMIT=2f8478ce085dfefc005033b0a0aa5eceab3844e6
 EXT=; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXT=.exe;; esac
 OC=${OBJCOPY:-$(dirname "$LLD")/rust-objcopy}; [ -x "$OC" ] || OC=$(command -v llvm-objcopy || command -v objcopy); mkdir -p "$W/bin" "$W/lib"; ln -sf "${LLD:-$(command -v ld.lld)}" "$W/bin/ld.lld$EXT"; cp "$H/gnuar" "$W/bin/"; chmod 755 "$W/bin/gnuar"
 if [ ! -d "$W/mesa" ]; then [ -n "$MESA" ] || { echo "MESA= names a git checkout of Mesa"; exit 1; }; mkdir "$W/mesa.new"; git -C "$MESA" archive $COMMIT | tar -xf - -C "$W/mesa.new"; patch -s -p1 -d "$W/mesa.new" < "$H/mesa.patch"; mv "$W/mesa.new" "$W/mesa"; fi
