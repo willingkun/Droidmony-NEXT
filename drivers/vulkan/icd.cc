@@ -13,7 +13,7 @@ enum { ST_NATIVE_BUFFER=1000453001, ST_SWAPCHAIN_IMAGE=1000453002 }; // VK_OHOS_
 struct VkNativeBufferOHOS { VkStructureType sType; const void*pNext; BufferHandle*handle; };
 #define API static VKAPI_ATTR
 static PFN_vkGetInstanceProcAddr tu_gipa; static PFN_GetPhysicalDeviceProcAddr tu_gpdpa; static PFN_vkGetDeviceProcAddr tu_gdpa; static VkInstance inst; static VkDevice dev0;
-static bool mali; static bool loaded_ok; static pthread_once_t load_once=PTHREAD_ONCE_INIT;
+static bool mali; static bool loaded_ok; static bool ro_ext_ok; static pthread_once_t load_once=PTHREAD_ONCE_INIT;
 // 队列 -> 设备映射表，支持多设备场景准确归属 VkDevice（避免硬编码全局 dev0）
 struct QMap { VkQueue q; VkDevice d; }; static QMap qmap[32]; static Lock ql;
 static void q_note(VkQueue q,VkDevice d){ if(!q||!d)return; ql.lock(); for(auto&e:qmap)if(e.q==q||!e.q){ e.q=q; e.d=d; break; } ql.unlock(); }
@@ -94,14 +94,25 @@ static VkResult import(VkDevice d,const BufferHandle*h,const void*next,VkDeviceM
   const int fd=h->fd;
   VkBaseInStructure mark=for_screen;
   if(mali){ mark.pNext=(const VkBaseInStructure*)next; next=&mark; }
-  struct stat st;
+  struct stat st={};
   u32 bits=fd_types(d,fd);
+  int fs_err=0; if(fstat(fd,&st))fs_err=errno;
   int c=fcntl(fd,F_DUPFD_CLOEXEC,0);
-  if(fstat(fd,&st)||st.st_size<=0||!bits||c<0){ if(c>=0)close(c); return VK_ERROR_INVALID_EXTERNAL_HANDLE; }
+  int dup_err=c<0?errno:0;
+  if(fs_err||st.st_size<=0||!bits||c<0){
+    if(c>=0)close(c);
+    LOG(6,"import rejected: fmt=%{public}d %{public}dx%{public}d usage=0x%{public}llx fd=%{public}d size=%{public}lld bits=0x%{public}x fstat_err=%{public}d dup_err=%{public}d",
+        h->format,h->width,h->height,(unsigned long long)h->usage,fd,(long long)st.st_size,bits,fs_err,dup_err);
+    return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+  }
   VkImportMemoryFdInfoKHR im={VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,next,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,c};
   VkMemoryAllocateInfo a={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,&im,(VkDeviceSize)st.st_size,(u32)__builtin_ctz(bits)};
   VkResult r=D(vkAllocateMemory)(d,&a,nullptr,o);
-  if(r){ close(c); LOG(6,"import of %{public}lld bytes: %{public}d",(long long)st.st_size,r); }
+  if(r){
+    close(c);
+    LOG(6,"import failed: %{public}d fmt=%{public}d %{public}dx%{public}d usage=0x%{public}llx size=%{public}lld bits=0x%{public}x",
+        r,h->format,h->width,h->height,(unsigned long long)h->usage,(long long)st.st_size,bits);
+  }
   return r;
 }
 API VkResult x_vkAllocateMemory(VkDevice d,const VkMemoryAllocateInfo*a,const VkAllocationCallbacks*c,VkDeviceMemory*o){
@@ -140,6 +151,22 @@ API VkResult x_vkGetNativeBufferPropertiesOHOS(VkDevice d,const OH_NativeBuffer*
   f->suggestedYcbcrModel=yuv?VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709:VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY; f->suggestedYcbcrRange=yuv?VK_SAMPLER_YCBCR_RANGE_ITU_NARROW:VK_SAMPLER_YCBCR_RANGE_ITU_FULL; f->suggestedXChromaOffset=f->suggestedYChromaOffset=yuv?VK_CHROMA_LOCATION_MIDPOINT:VK_CHROMA_LOCATION_COSITED_EVEN; } return o->memoryTypeBits?VK_SUCCESS:VK_ERROR_INVALID_EXTERNAL_HANDLE; }
 API VkResult x_vkGetMemoryNativeBufferOHOS(VkDevice,const VkMemoryGetNativeBufferInfoOHOS*,OH_NativeBuffer**){ return VK_ERROR_FEATURE_NOT_PRESENT; }
 API VkResult x_vkGetSwapchainGrallocUsageOHOS(VkDevice,VkFormat,VkImageUsageFlags,u64*u){ *u=0x100|0x200|8; return VK_SUCCESS; }
+// OHOS Flutter's Impeller swapchain (KHRSwapchainImplVK) acquires an image with render_ready,
+// waits on render_ready once for an image write barrier, then waits on render_ready a second time
+// in Present()'s layout-transition vkQueueSubmit (1 command buffer) on the same queue without re-signaling it.
+// Track only semaphores temporarily imported by vkAcquireImageOHOS and forgive at most one duplicate wait on the same queue.
+struct AcqSem { VkSemaphore s; VkQueue q; int st; u64 gen; }; // 0: unused, 1: acquired, 2: consumed once on q
+static AcqSem acqs[64]; static u32 acq_at; static int nacq; static u64 acq_gen; static Lock acql;
+static void acq_set(VkSemaphore s){ if(!s)return; acql.lock(); AcqSem*z=nullptr,*old=nullptr; for(auto&e:acqs){ if(e.st&&e.s==s){ e.q=VK_NULL_HANDLE; e.st=1; e.gen=++acq_gen; acql.unlock(); return; } if(!e.st&&!z)z=&e; else if(e.st==2&&!old)old=&e; } AcqSem*e=z?z:old?old:&acqs[acq_at++&63]; if(!e->st)__atomic_add_fetch(&nacq,1,__ATOMIC_ACQ_REL); *e={s,VK_NULL_HANDLE,1,++acq_gen}; acql.unlock(); }
+static void acq_clear(VkSemaphore s){ if(!s||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return; acql.lock(); for(auto&e:acqs)if(e.st&&e.s==s){ e={}; __atomic_sub_fetch(&nacq,1,__ATOMIC_ACQ_REL); break; } acql.unlock(); }
+static void acq_snap(AcqSem out[64]){ acql.lock(); memcpy(out,acqs,sizeof acqs); acql.unlock(); }
+static bool acq_sim_wait(AcqSem snap[64],u64&dirty,VkSemaphore s,VkQueue q){ if(!s)return false; for(int i=0;i<64;i++)if(snap[i].st&&snap[i].s==s){ dirty|=1ull<<i; if(snap[i].st==1){ snap[i].st=2; snap[i].q=q; return false; } bool same=snap[i].st==2&&snap[i].q==q; snap[i].st=0; return same; } return false; }
+static void acq_sim_clear(AcqSem snap[64],u64&dirty,VkSemaphore s){ if(!s)return; for(int i=0;i<64;i++)if(snap[i].st&&snap[i].s==s){ snap[i].st=0; dirty|=1ull<<i; return; } }
+static void acq_commit(const AcqSem snap[64],u64 dirty){ if(!dirty)return; acql.lock(); for(int i=0;i<64;i++)if(dirty>>i&1){ auto&cur=acqs[i]; if(cur.st&&cur.s==snap[i].s&&cur.gen==snap[i].gen){ if(!snap[i].st){ cur={}; __atomic_sub_fetch(&nacq,1,__ATOMIC_ACQ_REL); } else { cur.st=snap[i].st; cur.q=snap[i].q; cur.gen=++acq_gen; } } } acql.unlock(); }
+static void acq_log_drop(){ static u32 dropped; u32 c=__atomic_add_fetch(&dropped,1,__ATOMIC_RELAXED); if(c<=3)LOG(5,"dropping duplicate wait on swapchain acquire semaphore (count=%{public}u)",c); }
+static size_t submit_pnext_size(VkStructureType t){ switch((int)t){ case VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO: return sizeof(VkTimelineSemaphoreSubmitInfo); case VK_STRUCTURE_TYPE_DEVICE_GROUP_SUBMIT_INFO: return sizeof(VkDeviceGroupSubmitInfo); case VK_STRUCTURE_TYPE_PROTECTED_SUBMIT_INFO: return sizeof(VkProtectedSubmitInfo); case VK_STRUCTURE_TYPE_PERFORMANCE_QUERY_SUBMIT_INFO_KHR: return sizeof(VkPerformanceQuerySubmitInfoKHR); case VK_STRUCTURE_TYPE_FRAME_BOUNDARY_EXT: return sizeof(VkFrameBoundaryEXT); default: return 0; } }
+static bool submit_pnext_wait_ext(const VkBaseInStructure*s){ if((int)s->sType==VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO){ auto*t=(const VkTimelineSemaphoreSubmitInfo*)s; return t->waitSemaphoreValueCount&&t->pWaitSemaphoreValues; } if((int)s->sType==VK_STRUCTURE_TYPE_DEVICE_GROUP_SUBMIT_INFO){ auto*g=(const VkDeviceGroupSubmitInfo*)s; return g->waitSemaphoreCount&&g->pWaitSemaphoreDeviceIndices; } return false; }
+static bool add_ok(size_t&a,size_t b){ if(b>~(size_t)0-a)return false; a+=b; return true; }
 API VkResult x_vkAcquireImageOHOS(VkDevice d,VkImage,int fd,VkSemaphore s,VkFence f){
   VkResult r=VK_SUCCESS;
   if(!s&&!f){
@@ -154,10 +181,87 @@ API VkResult x_vkAcquireImageOHOS(VkDevice d,VkImage,int fd,VkSemaphore s,VkFenc
   }
   int g=s&&f&&fd>=0?fcntl(fd,F_DUPFD_CLOEXEC,0):fd;
   if(s&&f&&fd>=0&&g<0){ close(fd); return VK_ERROR_OUT_OF_HOST_MEMORY; }
-  if(s){ VkImportSemaphoreFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,nullptr,s,VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,g}; r=D(vkImportSemaphoreFdKHR)(d,&i); if(r&&g>=0)close(g); }
+  if(s){ VkImportSemaphoreFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,nullptr,s,VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,g}; r=D(vkImportSemaphoreFdKHR)(d,&i); if(!r)acq_set(s); else if(g>=0)close(g); }
   if(f){ int q=s?fd:g; VkImportFenceFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,nullptr,f,VK_FENCE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,q}; VkResult z=D(vkImportFenceFdKHR)(d,&i); if(z&&q>=0)close(q); if(!r)r=z; }
   return r;
 }
+API void x_vkDestroySemaphore(VkDevice d,VkSemaphore s,const VkAllocationCallbacks*c){ acq_clear(s); D(vkDestroySemaphore)(d,s,c); }
+API VkResult x_vkImportSemaphoreFdKHR(VkDevice d,const VkImportSemaphoreFdInfoKHR*i){ VkResult r=D(vkImportSemaphoreFdKHR)(d,i); if(!r&&i)acq_clear(i->semaphore); return r; }
+API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return D(vkQueueSubmit)(q,n,b,f);
+  size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0)||!add_ok(ts,b[i].pSignalSemaphores?b[i].signalSemaphoreCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
+  if(!tw&&!ts)return D(vkQueueSubmit)(q,n,b,f);
+  u8 ds[64]; u8*dr=tw<=64?ds:(u8*)calloc(tw,1); if(!dr)return VK_ERROR_OUT_OF_HOST_MEMORY; bool any=false;
+  AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
+  size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0; for(u32 j=0;j<wc;j++){ bool d=acq_sim_wait(snap,dirty,b[i].pWaitSemaphores[j],q); dr[o+j]=d; any|=d; } if(b[i].pSignalSemaphores)for(u32 j=0;j<b[i].signalSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphores[j]); o+=wc; }
+  if(!any){ if(dr!=ds)free(dr); VkResult r=D(vkQueueSubmit)(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
+  size_t pbytes=0,tvn=0,dgn=0; u8 bks[16]; u8*bk=n<=16?bks:(u8*)calloc(n,1); if(!bk){ if(dr!=ds)free(dr); return VK_ERROR_OUT_OF_HOST_MEMORY; }
+  o=0; bool can_drop=false;
+  for(u32 i=0;i<n;i++){ u32 cnt=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0; bool d_i=false; for(u32 j=0;j<cnt;j++)d_i|=dr[o+j]!=0;
+    if(d_i){ const VkBaseInStructure*last=nullptr; for(auto*s=(const VkBaseInStructure*)b[i].pNext;s;s=s->pNext)if(submit_pnext_wait_ext(s))last=s;
+      bool ok=true; size_t nb=0,nt=0,nd=0;
+      if(last)for(auto*s=(const VkBaseInStructure*)b[i].pNext;s;s=s->pNext){ size_t sz=submit_pnext_size(s->sType); if(!sz){ LOG(5,"keeping submit with unknown pNext sType=%{public}d before wait extension",(int)s->sType); ok=false; break; }
+        size_t al=(sz+7)&~(size_t)7; if(!add_ok(nb,al)){ ok=false; break; }
+        if((int)s->sType==VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO){ auto*t=(const VkTimelineSemaphoreSubmitInfo*)s; if(t->waitSemaphoreValueCount&&t->pWaitSemaphoreValues&&!add_ok(nt,t->waitSemaphoreValueCount<cnt?t->waitSemaphoreValueCount:cnt)){ ok=false; break; } }
+        else if((int)s->sType==VK_STRUCTURE_TYPE_DEVICE_GROUP_SUBMIT_INFO){ auto*g=(const VkDeviceGroupSubmitInfo*)s; if(g->waitSemaphoreCount&&g->pWaitSemaphoreDeviceIndices&&!add_ok(nd,g->waitSemaphoreCount<cnt?g->waitSemaphoreCount:cnt)){ ok=false; break; } }
+        if(s==last)break; }
+      if(ok&&add_ok(pbytes,nb)&&add_ok(tvn,nt)&&add_ok(dgn,nd)){ bk[i]=last?2:1; can_drop=true; } }
+    o+=cnt; }
+  if(!can_drop){ if(bk!=bks)free(bk); if(dr!=ds)free(dr); VkResult r=D(vkQueueSubmit)(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
+  acq_log_drop();
+  VkSubmitInfo sbs[16]; VkSubmitInfo*sb=n<=16?sbs:(VkSubmitInfo*)calloc(n,sizeof *sb);
+  VkSemaphore wss[64]; VkSemaphore*ws=tw<=64?wss:(VkSemaphore*)calloc(tw,sizeof *ws);
+  VkPipelineStageFlags sms[64]; VkPipelineStageFlags*sm=tw<=64?sms:(VkPipelineStageFlags*)calloc(tw,sizeof *sm);
+  alignas(8) u8 pbs[512]; u8*pb=pbytes<=512?pbs:(u8*)calloc(pbytes,1);
+  u64 tvs[64]; u64*tv=tvn<=64?tvs:(u64*)calloc(tvn,sizeof *tv);
+  u32 dgs[64]; u32*dg=dgn<=64?dgs:(u32*)calloc(dgn,sizeof *dg);
+  if(!sb||!ws||!sm||!pb||!tv||!dg){ if(dg!=dgs)free(dg); if(tv!=tvs)free(tv); if(pb!=pbs)free(pb); if(sm!=sms)free(sm); if(ws!=wss)free(ws); if(sb!=sbs)free(sb); if(bk!=bks)free(bk); if(dr!=ds)free(dr); return VK_ERROR_OUT_OF_HOST_MEMORY; }
+  o=0; size_t wo=0,po=0,to=0,go_i=0;
+  for(u32 i=0;i<n;i++){ sb[i]=b[i]; u32 cnt=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0;
+    if(bk[i]){ u32 k=0; for(u32 j=0;j<cnt;j++)if(!dr[o+j]){ ws[wo+k]=b[i].pWaitSemaphores[j]; sm[wo+k]=b[i].pWaitDstStageMask?b[i].pWaitDstStageMask[j]:0; k++; }
+      sb[i].waitSemaphoreCount=k; sb[i].pWaitSemaphores=k?ws+wo:nullptr; sb[i].pWaitDstStageMask=k&&b[i].pWaitDstStageMask?sm+wo:nullptr;
+      if(bk[i]==2){ const VkBaseInStructure*last=nullptr; for(auto*s=(const VkBaseInStructure*)b[i].pNext;s;s=s->pNext)if(submit_pnext_wait_ext(s))last=s;
+        VkBaseOutStructure*head=nullptr,*prev=nullptr;
+        for(auto*s=(const VkBaseInStructure*)b[i].pNext;s;s=s->pNext){ size_t sz=submit_pnext_size(s->sType),al=(sz+7)&~(size_t)7;
+          auto*c=(VkBaseOutStructure*)(pb+po); po+=al; memcpy(c,s,sz); c->pNext=(VkBaseOutStructure*)s->pNext;
+          if((int)s->sType==VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO){ auto*t=(VkTimelineSemaphoreSubmitInfo*)c; if(t->waitSemaphoreValueCount&&t->pWaitSemaphoreValues){ u32 tn=t->waitSemaphoreValueCount<cnt?t->waitSemaphoreValueCount:cnt,tk=0; for(u32 j=0;j<tn;j++)if(!dr[o+j])tv[to+tk++]=t->pWaitSemaphoreValues[j]; t->waitSemaphoreValueCount=tk; t->pWaitSemaphoreValues=tk?tv+to:nullptr; to+=tk; } }
+          else if((int)s->sType==VK_STRUCTURE_TYPE_DEVICE_GROUP_SUBMIT_INFO){ auto*g=(VkDeviceGroupSubmitInfo*)c; if(g->waitSemaphoreCount&&g->pWaitSemaphoreDeviceIndices){ u32 gn=g->waitSemaphoreCount<cnt?g->waitSemaphoreCount:cnt,gk=0; for(u32 j=0;j<gn;j++)if(!dr[o+j])dg[go_i+gk++]=g->pWaitSemaphoreDeviceIndices[j]; g->waitSemaphoreCount=gk; g->pWaitSemaphoreDeviceIndices=gk?dg+go_i:nullptr; go_i+=gk; } }
+          if(!head)head=c; if(prev)prev->pNext=c; prev=c; if(s==last)break; }
+        sb[i].pNext=head; }
+      wo+=k; }
+    o+=cnt; }
+  VkResult r=D(vkQueueSubmit)(q,n,sb,f);
+  if(dg!=dgs)free(dg); if(tv!=tvs)free(tv); if(pb!=pbs)free(pb); if(sm!=sms)free(sm); if(ws!=wss)free(ws); if(sb!=sbs)free(sb); if(bk!=bks)free(bk); if(dr!=ds)free(dr);
+  if(!r)acq_commit(snap,dirty);
+  return r; }
+API VkResult x_vkQueueSubmit2(VkQueue q,u32 n,const VkSubmitInfo2*b,VkFence f){ auto go=D(vkQueueSubmit2); if(!go)go=D(vkQueueSubmit2KHR); if(!go)return VK_ERROR_FEATURE_NOT_PRESENT;
+  if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return go(q,n,b,f);
+  size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphoreInfos?b[i].waitSemaphoreInfoCount:0)||!add_ok(ts,b[i].pSignalSemaphoreInfos?b[i].signalSemaphoreInfoCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
+  if(!tw&&!ts)return go(q,n,b,f);
+  u8 ds[64]; u8*dr=tw<=64?ds:(u8*)calloc(tw,1); if(!dr)return VK_ERROR_OUT_OF_HOST_MEMORY; bool any=false;
+  AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
+  size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphoreInfos?b[i].waitSemaphoreInfoCount:0; for(u32 j=0;j<wc;j++){ bool d=acq_sim_wait(snap,dirty,b[i].pWaitSemaphoreInfos[j].semaphore,q); dr[o+j]=d; any|=d; } if(b[i].pSignalSemaphoreInfos)for(u32 j=0;j<b[i].signalSemaphoreInfoCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphoreInfos[j].semaphore); o+=wc; }
+  if(!any){ if(dr!=ds)free(dr); VkResult r=go(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
+  acq_log_drop();
+  VkSubmitInfo2 sbs[16]; VkSubmitInfo2*sb=n<=16?sbs:(VkSubmitInfo2*)calloc(n,sizeof *sb);
+  VkSemaphoreSubmitInfo wis[64]; VkSemaphoreSubmitInfo*wi=tw<=64?wis:(VkSemaphoreSubmitInfo*)calloc(tw,sizeof *wi);
+  if(!sb||!wi){ if(wi!=wis)free(wi); if(sb!=sbs)free(sb); if(dr!=ds)free(dr); return VK_ERROR_OUT_OF_HOST_MEMORY; }
+  o=0; size_t wo=0;
+  for(u32 i=0;i<n;i++){ sb[i]=b[i]; u32 cnt=b[i].pWaitSemaphoreInfos?b[i].waitSemaphoreInfoCount:0; bool d_i=false; for(u32 j=0;j<cnt;j++)d_i|=dr[o+j]!=0;
+    if(d_i){ u32 k=0; for(u32 j=0;j<cnt;j++)if(!dr[o+j])wi[wo+k++]=b[i].pWaitSemaphoreInfos[j];
+      sb[i].waitSemaphoreInfoCount=k; sb[i].pWaitSemaphoreInfos=k?wi+wo:nullptr; wo+=k; }
+    o+=cnt; }
+  VkResult r=go(q,n,sb,f);
+  if(wi!=wis)free(wi); if(sb!=sbs)free(sb); if(dr!=ds)free(dr);
+  if(!r)acq_commit(snap,dirty);
+  return r; }
+API VkResult x_vkQueueBindSparse(VkQueue q,u32 n,const VkBindSparseInfo*b,VkFence f){ if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return D(vkQueueBindSparse)(q,n,b,f);
+  size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0)||!add_ok(ts,b[i].pSignalSemaphores?b[i].signalSemaphoreCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
+  if(!tw&&!ts)return D(vkQueueBindSparse)(q,n,b,f);
+  AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
+  for(u32 i=0;i<n;i++){ if(b[i].pWaitSemaphores)for(u32 j=0;j<b[i].waitSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pWaitSemaphores[j]); if(b[i].pSignalSemaphores)for(u32 j=0;j<b[i].signalSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphores[j]); }
+  VkResult r=D(vkQueueBindSparse)(q,n,b,f);
+  if(!r)acq_commit(snap,dirty);
+  return r; }
 API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w,VkImage,int*fd){
   // 32 槽信号量池按 busy 位图借出/归还：仅在取槽与还槽时极短持锁，无锁执行 vkQueueSubmit 与 vkGetSemaphoreFdKHR，避免多队列提交串行阻塞
   static VkSemaphore ring[32]; static VkDevice ring_dev[32]; static u32 busy,at; static Lock l;
@@ -165,6 +269,7 @@ API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w
   if(n>16){ st=(VkPipelineStageFlags*)calloc(n,sizeof(VkPipelineStageFlags)); if(!st)return VK_ERROR_OUT_OF_HOST_MEMORY; }
   for(u32 i=0;i<n;i++)st[i]=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   if(fd)*fd=-1;
+  if(w)for(u32 i=0;i<n;i++)acq_clear(w[i]);
   VkDevice d=dev_of(q);
   VkSemaphore s=VK_NULL_HANDLE; int slot_idx=-1; bool ephemeral=false;
   if(fd&&d){
@@ -233,7 +338,10 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
   k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e;
   __atomic_store_n(&tu_gdpa,I(vkGetDeviceProcAddr),__ATOMIC_RELEASE);
   VkResult r=I(vkCreateDevice)(p,&k,a,o);
-  if(!r){ VkDevice z=VK_NULL_HANDLE; __atomic_compare_exchange_n(&dev0,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE); }
+  if(!r){
+    if(has_ext_ro||has_arm_ro)__atomic_store_n(&ro_ext_ok,true,__ATOMIC_RELEASE);
+    VkDevice z=VK_NULL_HANDLE; __atomic_compare_exchange_n(&dev0,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+  }
   else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); }
   free(e); return r;
 }
@@ -292,7 +400,7 @@ static bool fetch_has(VkShaderModule m){
 API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ fetch_add(*o); break; } return r; }
 API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ fetch_del(m); D(vkDestroyShaderModule)(d,m,a); }
 API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){
-  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE)||!__atomic_load_n(&ro_ext_ok,__ATOMIC_ACQUIRE))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
   VkGraphicsPipelineCreateInfo k_stk[16]; VkPipelineColorBlendStateCreateInfo b_stk[16];
   VkGraphicsPipelineCreateInfo*k=n<=16?k_stk:(VkGraphicsPipelineCreateInfo*)calloc(n,sizeof(*k));
   VkPipelineColorBlendStateCreateInfo*b=n<=16?b_stk:(VkPipelineColorBlendStateCreateInfo*)calloc(n,sizeof(*b));
@@ -322,12 +430,12 @@ static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance,const ch
 // When the clock and the text cursor changed together, the box around both lost its icons, texts and windows.
 API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){ static int rs=-1; int v=__atomic_load_n(&rs,__ATOMIC_ACQUIRE); if(v<0){ char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255); if(f>=0)close(f); b[n>0?n:0]=0; v=strstr(b,"render_service")!=nullptr?1:0; __atomic_store_n(&rs,v,__ATOMIC_RELEASE); } if(v)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g); }
 static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
- E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
+ E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCmdBindDescriptorSets),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkDestroySemaphore),E(vkImportSemaphoreFdKHR),E(vkQueueSubmit),E(vkQueueSubmit2),{"vkQueueSubmit2KHR",(PFN_vkVoidFunction)x_vkQueueSubmit2},E(vkQueueBindSparse),E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
 static PFN_vkVoidFunction look(const char*n){
   if(n[0]!='v'||n[1]!='k')return nullptr;
   char c=n[2];
-  // 拦截表首字母仅含 A/B/C/D/E/G/Q/S，其余直接跳过
-  if(c!='A'&&c!='B'&&c!='C'&&c!='D'&&c!='E'&&c!='G'&&c!='Q'&&c!='S')return nullptr;
+  // 拦截表首字母含 A/B/C/D/E/G/I/Q/S，其余直接跳过
+  if(c!='A'&&c!='B'&&c!='C'&&c!='D'&&c!='E'&&c!='G'&&c!='I'&&c!='Q'&&c!='S')return nullptr;
   for(auto&e:mine)if(e.n[2]==c&&!strcmp(e.n+3,n+3))return e.f;
   return nullptr;
 }

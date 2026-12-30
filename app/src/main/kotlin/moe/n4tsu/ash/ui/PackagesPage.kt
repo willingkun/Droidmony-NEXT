@@ -92,7 +92,7 @@ import moe.n4tsu.ash.R
 
     Page(t(R.string.local_firmware_packages), back) { p ->
         Column(p) {
-            Surface(Modifier.fillMaxWidth(), RoundedCornerShape(36.dp), MaterialTheme.colorScheme.primaryContainer) {
+            Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer) {
                 Column(Modifier.padding(24.dp), Arrangement.spacedBy(16.dp)) {
                     val subtitle = when {
                         scanning -> t(R.string.scanning_local_packages)
@@ -115,7 +115,7 @@ import moe.n4tsu.ash.R
             infoNotice?.let { Notice(R.drawable.ic_check_circle, it) }
 
             if (!leave.files) {
-                Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.secondaryContainer) {
+                Surface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), MaterialTheme.colorScheme.secondaryContainer) {
                     Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
                         Head(t(R.string.all_files_access), t(R.string.all_files_access_banner), { Art(R.drawable.ic_search, 48.dp) })
                         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
@@ -192,7 +192,7 @@ import moe.n4tsu.ash.R
     onDelete: () -> Unit,
 ) {
     val badge = if (item.inShared) t(R.string.in_shared_cache_badge) else t(R.string.external_location_badge, item.location)
-    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(32.dp), MaterialTheme.colorScheme.surfaceBright) {
+    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), MaterialTheme.colorScheme.surfaceBright) {
         Column(Modifier.padding(20.dp), Arrangement.spacedBy(14.dp)) {
             Head(
                 item.title,

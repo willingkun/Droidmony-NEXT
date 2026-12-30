@@ -1,5 +1,5 @@
 // Buffers come from the Android app (those that can be shown) or from the kernel's dma-buf heap;
-// fences are points on a KGSL timeline (Adreno) or on a Mali CSF KCPU clock (kbase.h), real sync files that the GPU and Android understand.
+// fences are points on a KGSL timeline or sync source (Adreno) or on a Mali CSF KCPU clock (kbase.h), real sync files that the GPU and Android understand.
 #pragma once
 #include "disp.h"
 #include "kbase.h"
@@ -48,11 +48,15 @@ struct Lock {
 struct NB { u32 id; u64 off,size; u32 w,h,stride,fmt; u64 usage; }; // off: the inode, which names a dma-buf in every process
 struct PL { NB nb; int dst[4],crop[4]; u32 alpha,blend,flags,color; };
 struct BufferHandle { int fd,width,stride,height,size,format; u64 usage; void*virAddr; u64 phyAddr; u32 reserveFds,reserveInts; int reserve[]; };
-struct Ctx { int s=-1,kgsl=-1; Kbase mali; u32 tl=0; u64 submits=0,done=0; u64 cached_seq=0; int cached_fd=-1; };
-// 锁职责分离：Xl 仅保护初始化与连接，Fl 保护 Mali fence 导出与复用缓存，Dl 仅保护 seq_done 非阻塞推进，避免队列满时导出与通知互相死锁
-static Ctx X; static Lock Xl,Fl,Dl;
+// KGSL SYNCSOURCE_CREATE, CREATE_FENCE and SIGNAL_FENCE（旧 Adreno 6xx 内核回退支持）
+struct SyncSource { u32 id,pad[3]; };
+struct SourceFence { u32 id; int fd; u32 pad[4]; };
+struct PendingFence { u64 seq; int fd; PendingFence*next; };
+struct Ctx { int s=-1,kgsl=-1; Kbase mali; u32 tl=0; bool use_source=false; u32 source_id=0; PendingFence*pending=nullptr; u64 submits=0,done=0; u64 cached_seq=0; int cached_fd=-1; };
+// 锁职责分离：Xl 保护初始化/连接与 KGSL sync_source，Fl 保护 Mali fence 导出与复用缓存，Dl 保护 seq_done 非阻塞推进，Sl 为最内层 socket 发送锁避免控制包与 D_SHOW 交叉乱序
+static Ctx X; static Lock Xl,Fl,Dl,Sl;
 static u64 now(){ timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec*1000000000ull+t.tv_nsec; }
-static bool d_send(int s,const DMsg&m,size_t n,const int*fds,int nf){ iovec v={(void*)&m,n}; alignas(8) char c[CMSG_SPACE(4*(D_MAXL+1))]; msghdr h; memset(&h,0,sizeof h); h.msg_iov=&v; h.msg_iovlen=1; if(nf){ memset(c,0,sizeof c); h.msg_control=c; h.msg_controllen=CMSG_SPACE(4*nf); cmsghdr*q=CMSG_FIRSTHDR(&h); q->cmsg_level=SOL_SOCKET; q->cmsg_type=SCM_RIGHTS; q->cmsg_len=CMSG_LEN(4*nf); memcpy(CMSG_DATA(q),fds,4*nf); } ssize_t r; do r=sendmsg(s,&h,MSG_NOSIGNAL); while(r<0&&errno==EINTR); return r==(ssize_t)n; }
+static bool d_send(int s,const DMsg&m,size_t n,const int*fds,int nf){ iovec v={(void*)&m,n}; alignas(8) char c[CMSG_SPACE(4*(D_MAXL+1))]; msghdr h; memset(&h,0,sizeof h); h.msg_iov=&v; h.msg_iovlen=1; if(nf){ memset(c,0,sizeof c); h.msg_control=c; h.msg_controllen=CMSG_SPACE(4*nf); cmsghdr*q=CMSG_FIRSTHDR(&h); q->cmsg_level=SOL_SOCKET; q->cmsg_type=SCM_RIGHTS; q->cmsg_len=CMSG_LEN(4*nf); memcpy(CMSG_DATA(q),fds,4*nf); } Sl.lock(); ssize_t r; do r=sendmsg(s,&h,MSG_NOSIGNAL); while(r<0&&errno==EINTR); Sl.unlock(); return r==(ssize_t)n; }
 static bool d_recv(int s,DMsg&m,int*fd){ iovec v={&m,sizeof m}; alignas(8) char c[CMSG_SPACE(16)]; msghdr h; memset(&h,0,sizeof h); h.msg_iov=&v; h.msg_iovlen=1; h.msg_control=c; h.msg_controllen=sizeof c; ssize_t r; do r=recvmsg(s,&h,MSG_CMSG_CLOEXEC); while(r<0&&errno==EINTR); if(fd)*fd=-1; if(r<(ssize_t)D_HEAD)return false; for(cmsghdr*q=CMSG_FIRSTHDR(&h);q;q=CMSG_NXTHDR(&h,q))if(q->cmsg_type==SCM_RIGHTS){ int f; memcpy(&f,CMSG_DATA(q),4); if(fd)*fd=f; else close(f); } return true; }
 static int d_connect(){ int s=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0); if(s<0)return -1; sockaddr_un a; memset(&a,0,sizeof a); a.sun_family=AF_UNIX; strcpy(a.sun_path,MSHDISP); if(connect(s,(sockaddr*)&a,offsetof(sockaddr_un,sun_path)+strlen(MSHDISP)+1)){ close(s); return -1; } return s; }
 static bool up(){ if(__atomic_load_n(&X.s,__ATOMIC_ACQUIRE)>=0)return true; Xl.lock(); if(X.s<0){ int s=d_connect(); if(s>=0)__atomic_store_n(&X.s,s,__ATOMIC_RELEASE); } Xl.unlock(); return __atomic_load_n(&X.s,__ATOMIC_ACQUIRE)>=0; }
@@ -61,7 +65,46 @@ static bool nb_from(const BufferHandle*h,NB*n){ struct stat st; if(!h||h->fd<0||
 // seq_fd 返回约定：>=0 为有效 sync_file fd；-1 表示该 seq 已完成无需等待；-2 表示导出失败（调用方不可当作已完成）
 enum { SEQ_DONE=-1, SEQ_ERR=-2 };
 struct KtCreate { u64 seqno; u32 id,pad; }; struct KtVal { u64 seqno; u32 tl,pad; }; struct KtSignal { u64 p; u32 count,size; }; struct KtGet { u64 seqno; u32 tl; int fd; };
-static bool fences(){ if(__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE))return true; Xl.lock(); if(!X.tl){ if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC); KtCreate c={0,0,0}; u32 tl=0; if(X.kgsl>=0&&!ioctl(X.kgsl,_IOWR(9,0x58,KtCreate),&c))tl=c.id; if(!tl&&X.kgsl<0&&kb_start(X.mali))tl=~0u; if(tl)__atomic_store_n(&X.tl,tl,__ATOMIC_RELEASE); } Xl.unlock(); return __atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)!=0; }
+static bool fences(){
+  if(__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)||X.use_source||__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)>=0)return true;
+  Xl.lock();
+  if(!__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)&&!X.use_source&&__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)<0){
+    if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC);
+    if(X.kgsl>=0){
+      KtCreate c={0,0,0};
+      if(!ioctl(X.kgsl,_IOWR(9,0x58,KtCreate),&c)&&c.id)__atomic_store_n(&X.tl,c.id,__ATOMIC_RELEASE);
+      else if(errno==ENOTTY||errno==EINVAL||errno==EOPNOTSUPP||errno==ENOSYS){
+        SyncSource src={};
+        if(!ioctl(X.kgsl,_IOWR(9,0x40,SyncSource),&src)){ X.source_id=src.id; X.use_source=true; }
+      }
+    } else if(kb_start(X.mali))__atomic_store_n(&X.tl,~0u,__ATOMIC_RELEASE);
+  }
+  bool ok=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)!=0||X.use_source||__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)>=0;
+  Xl.unlock();
+  return ok;
+}
+static int source_fd(u64 seq){
+  for(auto*p=X.pending;p;p=p->next)if(p->seq==seq)return fcntl(p->fd,F_DUPFD_CLOEXEC,0);
+  auto*p=(PendingFence*)malloc(sizeof(PendingFence));
+  if(!p)return SEQ_ERR;
+  SourceFence f={X.source_id,-1,{}};
+  if(ioctl(X.kgsl,_IOWR(9,0x42,SourceFence),&f)||f.fd<0){ free(p); return SEQ_ERR; }
+  fcntl(f.fd,F_SETFD,FD_CLOEXEC);
+  *p={seq,f.fd,X.pending}; X.pending=p;
+  int out=fcntl(f.fd,F_DUPFD_CLOEXEC,0);
+  return out>=0?out:SEQ_ERR;
+}
+static void source_done(){
+  for(auto**at=&X.pending;*at;){
+    auto*p=*at;
+    if(p->seq>__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)){ at=&p->next; continue; }
+    SourceFence f={X.source_id,p->fd,{}};
+    int r;
+    do r=ioctl(X.kgsl,_IOWR(9,0x43,SourceFence),&f); while(r<0&&errno==EINTR);
+    if(r<0&&errno!=EBADF&&errno!=EINVAL){ at=&p->next; continue; }
+    *at=p->next; close(p->fd); free(p);
+  }
+}
 static int seq_fd(u64 seq){
   if(!seq||__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq)return SEQ_DONE;
   if(!fences())return SEQ_ERR;
@@ -84,6 +127,12 @@ static int seq_fd(u64 seq){
     Fl.unlock();
     return f>=0?f:SEQ_ERR;
   }
+  if(X.use_source){
+    Xl.lock();
+    int fd=__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq?SEQ_DONE:source_fd(seq);
+    Xl.unlock();
+    return fd;
+  }
   KtGet g={seq,__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE),-1};
   if(ioctl(X.kgsl,_IOWR(9,0x5C,KtGet),&g)||g.fd<0)return SEQ_ERR;
   return g.fd;
@@ -101,7 +150,10 @@ static void seq_done(u64 seq){
     if(X.cached_fd>=0&&X.cached_seq<=seq){ close(X.cached_fd); X.cached_fd=-1; X.cached_seq=0; }
     Fl.unlock();
   }
-  if(on&&X.kgsl>=0){ u32 tl=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE); if(tl){ KtVal v={seq,tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
+  if(on&&X.kgsl>=0){
+    if(X.use_source){ Xl.lock(); source_done(); Xl.unlock(); }
+    else { u32 tl=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE); if(tl){ KtVal v={seq,tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
+  }
 }
 // ---- buffers ----
 struct HeapAlloc { u64 len; u32 fd,fd_flags; u64 heap_flags; };

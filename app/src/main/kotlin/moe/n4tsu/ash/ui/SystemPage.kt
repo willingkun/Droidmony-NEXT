@@ -28,7 +28,7 @@ import java.io.File
             for (f in Identity.fields) if (f.key != Identity.SERIAL) edit(when (f.key) { "device.name" -> R.drawable.ic_sell; "device.model" -> R.drawable.ic_phone_android; "device.hardware" -> R.drawable.ic_memory; else -> R.drawable.ic_badge }, l.t(f.text), s[f.key], Identity.original(original, f.key), check = { if (Identity.wrong(f.key, it.trim())) l.t(R.string.not_possible_here) else null }) { set(f.key, it) }
             val f = Identity.field(Identity.SERIAL)!!; edit(R.drawable.ic_key, l.t(f.text), s[f.key], "", check = { if (it.isBlank() || Identity.wrong(f.key, it.trim())) l.t(R.string.n_6_to_32_capitals_and) else null }) { set(f.key, it) }
             tap(R.drawable.ic_refresh, t(R.string.make_a_new_serial_number)) { ask = "serial" } }
-        Group(t(R.string.display)) {
+        Group(t(R.string.display), t(R.string.web_vulkan_note)) {
             if (d.pc) { choice(R.drawable.ic_laptop_mac, t(R.string.size_of_the_desktop), listOf("480" to l.t(R.string.large_text), "600" to l.t(R.string.usual), "720" to l.t(R.string.wide), "840" to l.t(R.string.widest)), s[Settings.SIZE]) { set(Settings.SIZE, it) }
                 switch(R.drawable.ic_fullscreen, t(R.string.full_screen), t(R.string.also_beside_the_camera), s.on(Settings.FULL), set = yes(Settings.FULL)) }
             else {
@@ -36,6 +36,7 @@ import java.io.File
                 if (d.tablet) choice(R.drawable.ic_fullscreen, t(R.string.tablet_orientation), listOf("auto" to l.t(R.string.auto), "landscape" to l.t(R.string.orient_landscape), "portrait" to l.t(R.string.orient_portrait)), s[Settings.ORIENT]) { set(Settings.ORIENT, it) }
             }
             choice(R.drawable.ic_layers, t(R.string.glass), listOf("0" to l.t(R.string.full), "1" to l.t(R.string.less), "2" to l.t(R.string.least), "firmware" to l.t(R.string.as_the_model)), s[Settings.GLASS]) { set(Settings.GLASS, it) }
+            choice(R.drawable.ic_open_in_new, t(R.string.web_vulkan_title), listOf("auto" to l.t(R.string.auto), "on" to "Vulkan", "off" to "EGL"), s[Settings.WEB_VULKAN]) { set(Settings.WEB_VULKAN, it) }
             if (android.os.Build.VERSION.SDK_INT >= 34) switch(R.drawable.ic_contrast, "HDR", t(R.string.bright_parts_of_photos_and), s.on(Settings.HDR), set = yes(Settings.HDR))
             switch(R.drawable.ic_visibility, t(R.string.keep_the_screen_on), null, s.on(Settings.AWAKE), set = yes(Settings.AWAKE)) }
         Group(t(R.string.devices)) {

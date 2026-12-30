@@ -70,11 +70,14 @@ class Settings(text: String = "") {
         const val KEEP_ZIP = "zip.keep"; const val AUTO_MIGRATE = "zip.migrate"
         /** 是否自动将容器内的下载/文档目录实时双向映射到真实手机文件管理（Download/HarmonyOS/<容器>/）。 */
         const val SHARE_FILES = "files.share"
+        /** ArkWeb 网页引擎渲染后端："auto"（Mali 自动启用 Vulkan，规避 EGL Context lost）、"on"（强制 Vulkan）、"off"（保持原生 EGL）。 */
+        const val WEB_VULKAN = "web.vulkan"
 
         val DEFAULTS = mapOf(
             KIND to "phone", AWAKE to "1", CAMERA to "1", MIC to "1", LOOK to "natural", STRENGTH to "100", SIZE to "600", FULL to "1", VOLUME to "1",
             OVERLAY to "0", GLASS to "0", HDR to "0", PERF to "balanced", REFRESH to "auto", SCALE to "auto", ORIENT to "auto",
             JOURNAL to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
+            WEB_VULKAN to "auto",
         )
     }
 }

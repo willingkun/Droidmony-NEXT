@@ -244,8 +244,6 @@
     <string name="on_harmonyos_screen_swipe_with">HarmonyOSの画面では、左から3本指でスワイプするとメニューが出ます。</string>
     <string name="on_harmonyos_screen_swipe_with_device">HarmonyOSの画面では、上から3本指でスワイプするとメニューが出ます（横向きのときは左から）。</string>
     <string name="performance">パフォーマンス</string>
-    <string name="overlay_on">オーバーレイ表示中</string>
-    <string name="overlay_off">オーバーレイなし</string>
     <string name="network">ネットワーク</string>
     <string name="as_androids">Androidと同じ</string>
     <string name="apps">アプリ</string>
@@ -747,7 +745,8 @@
     <string name="orient_landscape">横向き</string>
     <string name="orient_portrait">縦向き</string>
     <string name="temperature">温度</string>
-    <string name="control_section">システムとネットワーク</string>
-    <string name="workspace_section">アプリとツール</string>
+    <string name="more_tools_section">その他</string>
+    <string name="web_vulkan_title">ArkWeb 描画エンジン</string>
+    <string name="web_vulkan_note">自動では Mali GPU でネイティブ Vulkan を使用し、ブラウザや WebView のフリーズを防ぎます。次回起動から反映されます。</string>
 
 </resources>

@@ -46,22 +46,38 @@ import kotlinx.coroutines.*
         val m = s?.meter; val sim = d.conf["sim.0.type"]
         val perfLabel = when (d.conf[Settings.PERF]) { "performance" -> t(R.string.perf_performance); "saver" -> t(R.string.perf_saver); else -> t(R.string.perf_balanced) }
         val way = remember { moe.n4tsu.ash.Store.app(c)[Settings.MENU] }
-        Group(t(R.string.control_section), note = if (way == "button") t(R.string.on_harmonyos_screen_the_round) else if (d.pc) t(R.string.on_harmonyos_screen_swipe_with) else t(R.string.on_harmonyos_screen_swipe_with_device)) {
-            page(R.drawable.ic_speed, t(R.string.performance), if (g == Stage.READY && m != null) "$perfLabel · ${m.fps.toInt()} FPS · CPU ${m.cpu.toInt()}%" else "$perfLabel · " + if (d.conf.on(Settings.OVERLAY)) t(R.string.overlay_on) else t(R.string.overlay_off)) { open("speed") }
-            page(R.drawable.ic_wifi, t(R.string.network), if (d.conf[Settings.NET] == "auto" && sim.isEmpty()) t(R.string.as_androids) else listOfNotNull(modeName(d.conf[Settings.NET]).takeIf { d.conf[Settings.NET] != "auto" }, Link.kinds.firstOrNull { it.first == sim }?.second).joinToString(" · ")) { open("net") }
-            page(R.drawable.ic_tune, t(R.string.system_device), d.conf["device.name"].ifEmpty { t(R.string.identity_display) }) { open("system") }
+        val speedSub = if (g == Stage.READY && m != null) "${m.fps.toInt()} FPS · ${m.cpu.toInt()}%" else perfLabel
+        val filesSub = if (d.conf.on(Settings.SHARE_FILES)) SharedFiles.displayPath(c, d.id, d.name) else t(R.string.look_and_edit)
+        // 高频 2x2 快捷宫格：应用 / 文件 / 性能 / 系统，一步直达
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                QuickTile(R.drawable.ic_apps, t(R.string.apps), t(R.string.install_hap), Modifier.weight(1f)) { open("apps") }
+                QuickTile(R.drawable.ic_folder, t(R.string.files), filesSub, Modifier.weight(1f)) { open("files") }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                QuickTile(R.drawable.ic_speed, t(R.string.performance), speedSub, Modifier.weight(1f)) { open("speed") }
+                QuickTile(R.drawable.ic_tune, t(R.string.system_device), d.conf["device.name"].ifEmpty { t(R.string.identity_display) }, Modifier.weight(1f)) { open("system") }
+            }
         }
-        Group(t(R.string.workspace_section)) {
-            page(R.drawable.ic_apps, t(R.string.apps), t(R.string.install_hap)) { open("apps") }
-            page(R.drawable.ic_folder, t(R.string.files), if (d.conf.on(Settings.SHARE_FILES)) SharedFiles.displayPath(c, d.id, d.name) else t(R.string.look_and_edit)) { open("files") }
+        Group(t(R.string.more_tools_section), note = if (way == "button") t(R.string.on_harmonyos_screen_the_round) else if (d.pc) t(R.string.on_harmonyos_screen_swipe_with) else t(R.string.on_harmonyos_screen_swipe_with_device)) {
+            page(R.drawable.ic_wifi, t(R.string.network), if (d.conf[Settings.NET] == "auto" && sim.isEmpty()) t(R.string.as_androids) else listOfNotNull(modeName(d.conf[Settings.NET]).takeIf { d.conf[Settings.NET] != "auto" }, Link.kinds.firstOrNull { it.first == sim }?.second).joinToString(" · ")) { open("net") }
             page(R.drawable.ic_terminal, t(R.string.root_shell), if (l.sessions[d.id] != null) t(R.string.open_device) else t(R.string.type_commands)) { open("shell") }
             page(R.drawable.ic_description, t(R.string.logs), "hilog · kernel · init · runtime") { open("logs") }
-        }
-        Group {
             page(R.drawable.ic_info, t(R.string.about_this_container), if (due) t(R.string.upgraded_at_the_next_start) else t(R.string.origin_versions_upgrades)) { open("about") }
         }
         Storage(d)
     } }
+}
+@Composable private fun QuickTile(icon: Int, title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceBright) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+            Art(icon, 40.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
 }
 /** The way to the first picture, step by step, with the time each was reached. */
 @Composable private fun Steps(g: Stage, s: State?) { val l = LocalLive.current; val x = listOf(Stage.PREPARE, Stage.INIT, Stage.SERVICES, Stage.GRAPHICS, Stage.PICTURE, Stage.READY); StepList(x.map { l.t(it.text) }, x.indexOf(g)) { i -> s?.took?.get(x[i])?.takeIf { x[i] <= g }?.let { "${it / 1000}.${it % 1000 / 100} s" } } }

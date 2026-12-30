@@ -288,8 +288,22 @@ object Firmware {
         val (l, s) = library(File(aside, musl).readBytes(), numbers["entry"]!!.trim().removePrefix("0x").toLong(16), Regex("X\\((\\d+)\\)").findAll(numbers["calls"]!!).map { it.groupValues[1].toInt() }.toSet()); put(File(root, "$musl.stubs"), false) { it.write(s) }; put(File(root, musl), true) { it.write(l) }
         amend("vendor/etc/audio/audio_policy_config.xml") { sound(String(it)).toByteArray() }
         amend("system/etc/init/resource_schedule_service.cfg") { bare(String(it)).toByteArray() }
-        // the numbers of the driver hosts: in the firmware's file, which one of ours covers; a container without its original has them in the list made then
-        if (kind == "pc") { val theirs = File(aside, "chip_prod/etc/init/hdf_devhost.cfg").let { if (it.isFile) it.readText() else before }; val f = way(hosts); if (theirs != null && f != null && f.isFile) { val b = hosts(theirs, f.readText()).toByteArray(); put(f, false) { it.write(b) } } }
+        // 对齐固件中真实的 HDF devhost -i 编号（PC 与手机/平板均适用；查找不到或 JSON 不兼容时保留原配置）
+        val hostsFile = way(hosts)
+        if (hostsFile != null && hostsFile.isFile) {
+            val theirsCandidates = listOf(
+                File(aside, "chip_prod/etc/init/hdf_devhost.cfg"),
+                File(root, "chip_prod/etc/init.hw/hdf_devhost.cfg"),
+                File(aside, "vendor/etc/init/hdf_devhost.cfg"),
+            )
+            val theirs = theirsCandidates.firstOrNull { it.isFile }?.let { try { it.readText() } catch (_: Exception) { null } } ?: before
+            if (theirs != null) {
+                try {
+                    val b = hosts(theirs, hostsFile.readText(), addUsb = kind == "pc").toByteArray()
+                    put(hostsFile, false) { it.write(b) }
+                } catch (_: Exception) { /* 保留默认 init.msh.cfg */ }
+            }
+        }
         save(now)
     }
 
@@ -335,9 +349,23 @@ object Firmware {
     @Suppress("UNCHECKED_CAST") fun bare(s: String): String { val d = try { Json.parse(s) as Map<String, Any?> } catch (e: Exception) { return s }; val all = d["services"] as? List<Map<String, Any?>> ?: return s
         val left = all.filterNot { x -> (x["path"] as? List<*>)?.let { it.size == 1 && (it[0] as? String)?.endsWith("/hdf_devhost") == true } == true }; return if (left.size == all.size) s else Json.write(LinkedHashMap(d).also { it["services"] = left }) }
 
-    /** The driver hosts have other numbers in every firmware. */
-    @Suppress("UNCHECKED_CAST") fun hosts(theirs: String, ours: String): String { val fw = ((Json.parse(theirs) as Map<String, Any?>)["services"] as List<Map<String, Any?>>).associateBy { it["name"] as String }; val d = LinkedHashMap(Json.parse(ours) as Map<String, Any?>)
-        d["services"] = (d["services"] as List<Map<String, Any?>>).map { s -> val f = fw[s["name"]]; if (f != null && (s["path"] as List<String>)[0].endsWith("/hdf_devhost")) LinkedHashMap(s).also { it["path"] = f["path"] } else s } + listOfNotNull(fw["usb_host"]); return Json.write(d) }
+    /** 按目标固件的 hdf_devhost.cfg 对齐各 HDF 宿主进程的 -i 编号；仅 PC 模式追加 usb_host。 */
+    @Suppress("UNCHECKED_CAST") fun hosts(theirs: String, ours: String, addUsb: Boolean = true): String {
+        val fwList = (Json.parse(theirs) as? Map<String, Any?>)?.get("services") as? List<Map<String, Any?>> ?: return ours
+        val fw = fwList.mapNotNull { s -> (s["name"] as? String)?.let { it to s } }.toMap()
+        val d = LinkedHashMap(Json.parse(ours) as Map<String, Any?>)
+        val cur = d["services"] as? List<Map<String, Any?>> ?: return ours
+        val updated = cur.map { s ->
+            val f = fw[s["name"]]
+            val path = s["path"] as? List<*>
+            val fp = f?.get("path") as? List<*>
+            if (f != null && fp != null && path != null && (path.firstOrNull() as? String)?.endsWith("/hdf_devhost") == true) {
+                LinkedHashMap(s).also { it["path"] = fp }
+            } else s
+        }
+        d["services"] = if (addUsb) updated + listOfNotNull(fw["usb_host"]) else updated
+        return Json.write(d)
+    }
 
     /** The computer's keyboard app is told that it runs on a tablet, so that it shows a keyboard on the screen. false: the app has another form than the one known here, and stays as it is. */
     fun keyboard(hap: File): Boolean { RandomAccessFile(hap, "rw").use { f -> val n = f.length(); val tl = minOf(n, 66000L).toInt(); val tail = ByteArray(tl); f.seek(n - tl); f.readFully(tail); val t = le(tail); val e = (tl - 22 downTo 0).firstOrNull { t.getInt(it) == 0x06054b50 } ?: return false; val size = t.getInt(e + 12); val start = t.getInt(e + 16).toLong(); if (size !in 0..(1 shl 24) || start < 0) return false; f.seek(start); val cd = ByteArray(size); f.readFully(cd); val c = le(cd); var p = 0

@@ -89,7 +89,7 @@ static i64 sun(u64 ad,u64&len,Sun&o,char*path){ path[0]=0; const Sun*s=(const Su
 static i64 with_sun(long nr,u64*x,int ai,int li){ Sun o; char g[110]; u64 len=x[li]; i64 a=sun(x[ai],len,o,g); u64 y[6]; for(int i=0;i<6;i++)y[i]=x[i]; y[ai]=a; y[li]=len; if(nr==200&&g[0]){ Path p; if(int e=tr(g,p))return e; i64 f=sc(N_openat,-100,(u64)p.p,0101|0200|02000000,0666); if(f==-EEXIST)return -98; if(f<0)return f; sc(N_close,f); } i64 r=sc(nr,y[0],y[1],y[2],y[3],y[4],y[5]); return r; }
 static void unsun(u64 ad,u32*l){ Sun*s=(Sun*)ad; if(!ad||*l<11||s->fam!=1||s->p[0]||s->p[1]!='m'||s->p[10]!='/')return; int n=(int)*l-12; for(int i=0;i<n;i++){ s->p[i]=s->p[i+10]; asm volatile(""); } s->p[n]=0; *l=n+3; }
 bool net_socket(u64*x,i64&r),net_send(u64*x,i64&r),net_sendmsg(u64*x,i64&r),net_bind(u64*x,bool conn,i64&r),net_opt(u64*x,i64&r),net_ioctl(u32 cmd,u64 arg,i64&r); i64 net_bpf(int cmd,u32*a,u64 size); void net_name(u64 a,u32*l,bool self);
-void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r);
+void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); bool dev_yes(u64 fd);
 // ---- programs ---- a new program is this runtime again, with the HarmonyOS program as its argument
 static i64 do_exec(const char*g,char**av,char**ev){ Path p; int e=tr(g,p); if(e)return e; if(eq(g,"/proc/self/exe"))return -ENOENT; i64 fd=sc(N_openat,-100,(u64)p.p,02000000); if(fd<0)return fd; char h[128]; i64 n=sc(N_pread,fd,(u64)h,127,0); u32 st[32]; i64 q=sc(N_fstat,fd,(u64)st); sc(N_close,fd); if(q<0||!(st[4]&0111))return -13; if(n<4)return -8; h[n]=0;
   static char exe[256]; if(!exe[0]){ i64 k=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)exe,255); if(k<=0)return -ENOENT; }
@@ -123,7 +123,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 5: case 6: case 8: case 9: case 11: case 12: case 14: case 15:{ P(0); if(pre((const char*)x[1],"security."))return label(nr,(u64)p0.p,x);  return sc(nr,(u64)p0.p,x[1],x[2],x[3],x[4]); }
   case 7: case 10: return x[1]&&pre((const char*)x[1],"security.")?label(nr,x[0],x):sc(nr,x[0],x[1],x[2],x[3],x[4]);
   case 17:{ i64 r=sc(17,x[0],x[1]); if(r<=0)return r; r=back((char*)x[0],r-1); ((char*)x[0])[r]=0; return r+1; }
-  case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; return sc(29,x[0],x[1],x[2]); }
+  case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; r=sc(29,x[0],x[1],x[2]); return (r==-25||r==-13)&&dev_yes(x[0])?0:r; }
   case 27:{ P(1); return sc(27,x[0],(u64)p1.p,x[2]); }
   case 33:{ P(1); i64 r=sc(33,x[0],(u64)p1.p,x[2],x[3]); const u64 k=(x[2]>>12)&15; if((r!=-13&&r!=-1)||(k!=1&&k!=12))return r; i64 f=sc(N_openat,x[0],(u64)p1.p,0301|02000000,0600); if(f>=0)sc(N_close,f); return f<0?f:0; }
   case 53:{ Path p1; if(int e=tr((const char*)x[1],p1,true))return e; return sc(53,x[0],(u64)p1.p,x[2]); } case 34: case 35:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2]); return pre(p1.p,root)&&pre(p1.p+rootlen,"/dev/")?group(nr,p1.p,x[2],r):r; } case 48:{ P(1); return sc(48,x[0],(u64)p1.p,x[2]); }

@@ -17,6 +17,19 @@ Droidmony 通过 Mesa **PanVK** 直接在 Arm 原生内核驱动（`/dev/mali0`�
 - 底层 PanVK 代码库虽包含 arch v6/v7/v9 实验性路径，但 Droidmony 的显示同步桥（`drivers/kbase.h`）依赖 CSF KCPU 同步队列。
 - 因此 Mali-G78 / G77 / G68 / G57 / G76 / G72 / G52（如天玑 1200、天玑 1080、Helio G99）等旧款 Job Manager 芯片会被 `Limits.probeGpu()` 与 `drivers/vulkan/icd.cc` 明确识别为不支持，不会在引导页误判通过。
 
+## 近五年主流平台兼容矩阵（2022–2026）
+
+| 阵营 / SoC | GPU 架构 | 当前状态 | 关键说明 |
+| --- | --- | --- | --- |
+| 高通骁龙 7xx / 8xx（Adreno 7xx / 840） | KGSL + Turnip | 已适配 | 合入 Flutter 双等 semaphore 去重与低描述符集恢复；本轮未在骁龙真机复测 |
+| 高通骁龙 6xx（Adreno 650 等） | KGSL + Turnip（旧同步源） | 已合入补丁 | `drivers/link.h` 支持 `SyncSource` 回退，`blur.h` 自动切 `set 3` 并恢复绑定（无真机实测） |
+| 高通骁龙 8E6 / SM8950（Adreno 845 / 850） | KGSL + Turnip（gen81100） | 补丁已写入 | `drivers/mesa/mesa.patch` 已合入 `Adreno 845/850` 支持，待后续 CI 重编 `vulkan.tu.so`（Issue #1，无真机实测） |
+| 联发科天玑 7200–9500（Mali CSF） | kbase + PanVK (v10–v14) | 已真机验证 | vivo V2502A（天玑 9500 / G1-Ultra）实测 120 Hz 流畅运行，默认启用 ArkWeb Vulkan 规避浏览器崩溃 |
+| Google Tensor G3 / G4（Mali-G715） | kbase 1.38 + PanVK | 已合入缓解 | `Graphics.kt` 自动注入 `PANVK_KBASE_TILER_IR=0` 避免多子队列超时（缓解 Issue #3，无真机实测） |
+| 华为麒麟 8000（Mali-G610 CSF） | kbase + PanVK (v10) | 实验观察 | 属 CSF 理论支持范围；上游 `#124` 存在外部导入失败，已增强 `icd.cc` 诊断日志与环境变量透传接口 |
+| 联发科/麒麟旧 JM Mali（G78/G77/G68/G57） | kbase JM | 暂不支持 | 需二期软同步桥与 JM PanVK 分支，`Limits.probeGpu()` 诚实拦截 |
+| 华为麒麟 9000S / 9010 / 9020 / 9030（Maleoon） | Maleoon 910/920/935 | 物理受限 | GPU ISA 闭源且无开源 Mesa Vulkan 驱动，当前无法支持 |
+
 ## 联发科平台关键适配说明
 
 1. **Gralloc 多 FD 解析与 64 KiB 元数据对齐（`native/screen.cc`、`protocol/disp.h`）**：联发科 `AHardwareBuffer` 在像素 `dma-buf` 之前包含私有元数据 FD，通过遍历 `/proc/self/fd/*` 并结合 `fstat(st_size)` 严格校验容量精确定位像素缓冲（找不到直接返回 `-1`，绝不回退私有 FD）；元数据偏移统一按 64 KiB 对齐，同时兼容 4 KiB / 16 KiB / 64 KiB 页内核。

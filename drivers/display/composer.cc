@@ -49,24 +49,26 @@ static void send_vsync_ctl(bool on){ int s=__atomic_load_n(&X.s,__ATOMIC_ACQUIRE
 static void*beat(void*){
   for(;;){
     pthread_mutex_lock(&M);
-    while(!vson||power!=0)pthread_cond_wait(&CV,&M);
     struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts);
-    ts.tv_nsec+=80000000; if(ts.tv_nsec>=1000000000){ ts.tv_sec++; ts.tv_nsec-=1000000000; }
+    // 未开 VSync 或熄屏时保持 250 ms 低频轻量兜底，避免启动/切屏竞态下永久失去心跳
+    long add_ns=(vson&&power==0)?80000000L:250000000L;
+    ts.tv_nsec+=add_ns; if(ts.tv_nsec>=1000000000L){ ts.tv_sec++; ts.tv_nsec-=1000000000L; }
     pthread_cond_timedwait(&CV,&M,&ts);
     bool fire=vson&&power==0&&(now()-vsync_last>200000000ull);
     pthread_mutex_unlock(&M);
     if(fire)tick(now());
   }
   return nullptr;
-} // fallback tick only while VSync is requested and display is awake; sleeps completely when idle
-static int start(){ pthread_mutex_lock(&M); for(int i=0;!started&&i<50;i++){ if(!up()||!fences()){ usleep(100000); continue; } DMsg m; memset(&m,0,D_HEAD); m.type=D_DISPLAY; if(!d_send(X.s,m,D_HEAD,nullptr,0)||!d_recv(X.s,m,nullptr)||m.type!=D_HELLO)break; SW=m.w; SH=m.h; HZ=m.hz; DPI=m.dpi; started=true; pthread_t t; pthread_create(&t,0,show,0); pthread_create(&t,0,answers,0); pthread_create(&t,0,beat,0); LOG(4,"display %{public}dx%{public}d at %{public}d Hz",SW,SH,HZ); } bool r=started,want=vson&&power==0; pthread_mutex_unlock(&M); if(r)send_vsync_ctl(want); if(!r)LOG(6,"no display: socket %{public}d, fences %{public}u",X.s,X.tl); return r?OK:FAIL; }
+} // fallback tick while VSync is requested and display is awake; low-frequency safety wakeup prevents stalled boot
+static int start(){ pthread_mutex_lock(&M); for(int i=0;!started&&i<50;i++){ if(!up()||!fences()){ usleep(100000); continue; } DMsg m; memset(&m,0,D_HEAD); m.type=D_DISPLAY; if(!d_send(X.s,m,D_HEAD,nullptr,0)||!d_recv(X.s,m,nullptr)||m.type!=D_HELLO)break; SW=m.w; SH=m.h; HZ=m.hz; DPI=m.dpi; started=true; pthread_t t; pthread_create(&t,0,show,0); pthread_create(&t,0,answers,0); pthread_create(&t,0,beat,0); LOG(4,"display %{public}dx%{public}d at %{public}d Hz",SW,SH,HZ); } bool r=started; pthread_mutex_unlock(&M); if(!r)LOG(6,"no display: socket %{public}d, fences %{public}u",X.s,X.tl); return r?OK:FAIL; }
 #define DEV if(dev)return BAD
 #define LAY(i) if(dev||!(i)||(i)>64||!L[i].used)return BAD; Layer&l=L[i]
 struct Guard { Guard(){ pthread_mutex_lock(&M); } ~Guard(){ pthread_mutex_unlock(&M); } };
 EXPORT int RegHotPlugCallback(hot_t cb,void*d){ if(start())return FAIL; if(cb)cb(0,true,d); return OK; }
 EXPORT int RegRefreshCallback(void*,void*){ return OK; } EXPORT int RegHwcEventCallback(void*,void*){ return OK; } EXPORT int RegSeamlessChangeCallback(void*,void*){ return OK; } EXPORT int RegDisplayVBlankIdleCallback(void*,void*){ return OK; }
 EXPORT int RegDisplayVBlankCallback(u32 dev,vblank_t cb,void*d){ DEV; Guard g; vb=cb; vbd=d; pthread_cond_broadcast(&CV); return OK; }
-EXPORT int SetDisplayVsyncEnabled(u32 dev,bool on){ DEV; bool send=false,want=false; { Guard g; if(vson!=on){ vson=on; pthread_cond_broadcast(&CV); send=started; want=vson&&power==0; } } if(send)send_vsync_ctl(want); return OK; }
+EXPORT int SetDisplayVsyncEnabled(u32 dev,bool on){ DEV; bool send=false,want=false; { Guard g; if(vson!=on){ vson=on; pthread_cond_broadcast(&CV); // 首帧尚未上屏前禁止主动关停宿主 VSync，防止开机过渡期永久停帧
+  send=started&&(on||frames>0||power!=0); want=vson&&power==0; } } if(send)send_vsync_ctl(want); return OK; }
 EXPORT int WaitForVBlank(u32 dev,u64*ns){ DEV; if(ns)*ns=now(); return OK; }
 EXPORT int InitDisplay(u32 dev){ DEV; return start(); } EXPORT int DeinitDisplay(u32 dev){ DEV; return OK; }
 EXPORT int GetDisplayCapability(u32 dev,Cap&c){ DEV; c.type=1; c.phyw=(u32)(SW*254/(DPI*10)); c.phyh=(u32)(SH*254/(DPI*10)); c.layers=12; c.virt=0; c.wb=false; c.nprop=0; return OK; }
@@ -74,7 +76,7 @@ EXPORT int GetDisplaySupportedModes(u32 dev,Vec<Mode>&v){ DEV; v.resize(1); v.b[
 EXPORT int GetDisplaySupportedModesExt(u32 dev,Vec<ModeExt>&v){ DEV; v.resize(1); v.b[0]={SW,SH,(u32)HZ,0,0}; return OK; }
 EXPORT int GetDisplayMode(u32 dev,u32&m){ DEV; m=0; return OK; } EXPORT int SetDisplayMode(u32 dev,u32 m){ DEV; return m?BAD:OK; }
 EXPORT int SetDisplayModeAsync(u32 dev,u32 m,mode_t_ cb,void*d){ DEV; if(m)return BAD; if(cb)cb(0,now(),d); return OK; } EXPORT int GetDisplayVBlankPeriod(u32 dev,u64&p){ DEV; p=1000000000ull/HZ; return OK; }
-EXPORT int GetDisplayPowerStatus(u32 dev,u32&s){ DEV; s=power; return OK; } EXPORT int SetDisplayPowerStatus(u32 dev,u32 s){ DEV; bool want=false; { Guard g; power=s; pthread_cond_broadcast(&CV); want=vson&&power==0; }
+EXPORT int GetDisplayPowerStatus(u32 dev,u32&s){ DEV; s=power; return OK; } EXPORT int SetDisplayPowerStatus(u32 dev,u32 s){ DEV; bool want=false; { Guard g; power=s; pthread_cond_broadcast(&CV); want=(power==0)&&(vson||frames==0); }
  DMsg m; memset(&m,0,D_HEAD); m.type=D_POWER; m.n=s; d_send(X.s,m,D_HEAD,nullptr,0); // the app then offers to wake it
  send_vsync_ctl(want);
  return OK; }

@@ -24,7 +24,13 @@ driver display/gralloc passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
 driver display/composer libdisplay_composer_vdi_impl.z.so
 driver audio/audio libaudio_primary_impl.z.so
 driver video/omx passthrough/indirect/libOMX_Core.z.so
-for f in shrink.comp across.comp down.frag all.vert; do glslangValidator -V --target-env vulkan1.1 -Os drivers/vulkan/blur/$f --vn sh_${f%.*} -o $T/$f.h > /dev/null; done
+# 为支持 ≥6 描述符集设备（set 5）与 Adreno 6xx 等 4/5 描述符集设备（set 3）同步生成两套保持一致的 HPS 着色器
+for f in shrink.comp across.comp down.frag; do
+  for set in 3 5; do
+    glslangValidator -DHPS_SET=$set -V --target-env vulkan1.1 -Os drivers/vulkan/blur/$f --vn sh_${f%.*}_$set -o $T/$f.$set.h > /dev/null
+  done
+done
+glslangValidator -V --target-env vulkan1.1 -Os drivers/vulkan/blur/all.vert --vn sh_all -o $T/all.vert.h > /dev/null
 $F -I$T -c drivers/vulkan/icd.cc -o $T/icd.o; $L -soname vulkan.msh.so --no-undefined $T/icd.o $T/libhilog.so $S/lib/libc.so -o $O/passthrough/vulkan.msh.so
 
 # the radio and the modem that Android already runs, Android's cameras

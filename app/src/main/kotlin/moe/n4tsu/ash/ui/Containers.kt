@@ -44,7 +44,7 @@ class Power(private val l: Live, private val scope: CoroutineScope) { var ask by
     val borderColor by animateColorAsState(if (on) cs.primary.copy(alpha = .45f) else Color.Transparent, MaterialTheme.motionScheme.slowEffectsSpec(), label = "cardBorder")
     val dotColor = when { g == Stage.READY -> cs.tertiary; on -> cs.primary; else -> cs.outline }
     Card(open, modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(cs.surfaceBright, cs.onSurface), border = if (on) androidx.compose.foundation.BorderStroke(1.25.dp, borderColor) else null) {
-        Column(Modifier.padding(20.dp), Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = if (on) 18.dp else 16.dp), Arrangement.spacedBy(if (on) 14.dp else 12.dp)) {
             Head(d.name, listOf(if (g.busy) "${(part(g, l.states[d.id]) * 100).toInt()}% " + l.t(g.text) else l.t(g.text), version).filter { it.isNotEmpty() }.joinToString(" · "), { Shot(d, on) }) {
                 Surface(shape = androidx.compose.foundation.shape.CircleShape, color = dotColor.copy(alpha = .14f)) {
                     Box(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), Alignment.Center) {
@@ -56,7 +56,7 @@ class Power(private val l: Live, private val scope: CoroutineScope) { var ask by
             AnimatedVisibility(g == Stage.READY && m != null) {
                 Surface(Modifier.fillMaxWidth(), RoundedCornerShape(14.dp), cs.surfaceContainerLow) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
-                        Measure(t(R.string.frame_rate), "${m?.fps?.toInt() ?: 0}")
+                        Measure(t(R.string.frame_rate), "${m?.fps?.toInt() ?: 0} FPS")
                         Measure("CPU", "${m?.cpu?.toInt() ?: 0}%")
                         Measure(t(R.string.memory), Meter.size(m?.memory ?: 0))
                         val temp = if ((m?.chip ?: 0f) > 0f) "${m!!.chip.toInt()}℃" else "${"%.0f".format(m?.heat ?: 0f)}℃"

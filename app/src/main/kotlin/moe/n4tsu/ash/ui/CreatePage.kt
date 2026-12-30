@@ -131,7 +131,7 @@ import kotlinx.coroutines.*
                     val first = localPackages.first()
                     val summary = localPackages.take(2).joinToString(" · ") { "${it.title} (${it.version})" }
                     val extra = if ((scan?.migrated ?: 0) > 0) "\n" + t(R.string.auto_migrated_count, scan!!.migrated, LocalPackages.SHARED_LABEL) else ""
-                    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(32.dp), MaterialTheme.colorScheme.primaryContainer) {
+                    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer) {
                         Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
                             Head(t(R.string.local_packages_detected_title, localPackages.size), summary + extra, { Art(R.drawable.ic_check_circle, 48.dp, true) })
                             Button({ if (localPackages.size == 1) useLocalDirectly(first, jumpToName = true) else { way = "file"; step = 1 } }, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
@@ -154,7 +154,7 @@ import kotlinx.coroutines.*
             "net" -> Question(R.drawable.ic_download, t(R.string.which_harmonyos), t(R.string.a_phones_fits_this_screen)) {
                 Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) { for (o in Firmware.offers) OfferCard(o, o.id == offer, Modifier.weight(1f).fillMaxHeight()) { offer = o.id } }
                 if (netHit != null) {
-                    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(32.dp), MaterialTheme.colorScheme.primaryContainer) {
+                    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer) {
                         Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
                             Head(t(R.string.local_match_found_title), "${netHit.location}/${netHit.name} · ${Meter.size(netHit.size)}", { Art(R.drawable.ic_check_circle, 48.dp, true) })
                             Button({ useLocalDirectly(netHit, jumpToName = true) }, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
@@ -201,7 +201,7 @@ import kotlinx.coroutines.*
                     }
                 }
                 if (!leave.files) {
-                    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), MaterialTheme.colorScheme.secondaryContainer) {
+                    Surface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), MaterialTheme.colorScheme.secondaryContainer) {
                         Column(Modifier.padding(18.dp), Arrangement.spacedBy(10.dp)) {
                             Head(t(R.string.all_files_access), t(R.string.all_files_access_banner), { Art(R.drawable.ic_search, 44.dp) })
                             Button({ Limits.openAllFiles(c) }, modifier = Modifier.fillMaxWidth(), shapes = ButtonDefaults.shapes()) {
@@ -210,7 +210,7 @@ import kotlinx.coroutines.*
                         }
                     }
                 }
-                Card({ if (!reading) choose.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(36.dp), colors = if (f != null) CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer) else CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceBright)) {
+                Card({ if (!reading) choose.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = if (f != null) CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer) else CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceBright)) {
                     Box(Modifier.padding(24.dp)) {
                         Head(if (reading) t(R.string.reading) else if (f != null) hint0(f.pack!!) else t(R.string.tap_to_choose), if (f != null) "${f.pack!!.offer?.version ?: f.pack.version} · ${Meter.size(f.pack.packed)}\n${f.name}" else t(R.string.choose_zip_manually), { if (reading) Busy(64.dp) else if (f != null) Face(pc, true) else Art(R.drawable.ic_folder, 64.dp) })
                     }
@@ -260,7 +260,7 @@ private fun hint0(p: Pack) = p.offer?.name ?: p.model.substringBefore(';').ifEmp
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(o.name, style = MaterialTheme.typography.titleLargeEmphasized); Text(o.version, style = MaterialTheme.typography.bodyMedium); Text(Meter.size(o.size), style = MaterialTheme.typography.bodyMedium) } } } }
 
 /** Free space, and what of it goes. */
-@Composable private fun Room(room: Pair<Long, Long>, free: Long, enough: Boolean) = Surface(Modifier.fillMaxWidth(), RoundedCornerShape(28.dp), if (enough) MaterialTheme.colorScheme.surfaceBright else MaterialTheme.colorScheme.errorContainer) { Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
+@Composable private fun Room(room: Pair<Long, Long>, free: Long, enough: Boolean) = Surface(Modifier.fillMaxWidth(), RoundedCornerShape(22.dp), if (enough) MaterialTheme.colorScheme.surfaceBright else MaterialTheme.colorScheme.errorContainer) { Column(Modifier.padding(20.dp), Arrangement.spacedBy(12.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) { Sign(R.drawable.ic_storage); Spacer(Modifier.width(12.dp)); Text(if (enough) t(R.string.space) else t(R.string.not_enough_space), Modifier.weight(1f), style = MaterialTheme.typography.titleMediumEmphasized); Text(t(R.string.free, Meter.size(free)), style = MaterialTheme.typography.bodyMedium) }
     LinearProgressIndicator({ if (free <= 0) 0f else (room.first.toFloat() / free).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp), if (enough) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
     Text(t(R.string.while_it_is_made_about, Meter.size(room.first), Meter.size(room.second)), style = MaterialTheme.typography.bodyMedium) } }
@@ -271,7 +271,7 @@ private fun hint0(p: Pack) = p.offer?.name ?: p.model.substringBefore(';').ifEmp
     LaunchedEffect(j.done) { if (j.done) l.look() }
     Page(j.title, back, if (j.big) (if (j.device != null) t(R.string.creating_the_container) else t(R.string.migrate_to_shared_step)) else null) { p -> Column(p) {
         val fore = if (bad) s.onErrorContainer else s.onPrimaryContainer
-        Surface(Modifier.fillMaxWidth(), RoundedCornerShape(36.dp), if (bad) s.errorContainer else s.primaryContainer) { Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(20.dp)) {
+        Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), if (bad) s.errorContainer else s.primaryContainer) { Column(Modifier.padding(24.dp).fillMaxWidth(), Arrangement.spacedBy(20.dp)) {
             if (j.running) Row(verticalAlignment = Alignment.CenterVertically) { Ring(j.whole, 112.dp); Spacer(Modifier.width(24.dp)); Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) { Text(if (j.waiting) t(R.string.waiting_for_the_network) else jobLeft(j) ?: jobLine(j), style = MaterialTheme.typography.headlineSmallEmphasized); if (j.speed > 0) Text("${Meter.size(j.speed)}/s", style = MaterialTheme.typography.bodyLarge) } }
             else Head(if (j.done) t(R.string.ready) else if (j.error == "stopped") t(R.string.stopped) else t(R.string.could_not_be_created), if (j.error == "stopped") "" else j.error ?: if (j.device != null) t(R.string.can_be_started_now) else j.detail, { if (bad) Sign(R.drawable.ic_error, modifier = Modifier.size(48.dp)) else Face(j.pc, true) })
             if (j.running) StepList(j.steps, j.step) { if (it == j.step) j.detail.ifEmpty { null } else null }

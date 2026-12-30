@@ -6,6 +6,19 @@ import kotlin.test.*
 
 class Tests {
 
+    @Test fun graphics() {
+        assertEquals(mapOf("PANVK_KBASE_TILER_IR" to "0"), Graphics.environment("Tensor G4", true) { error("not an Adreno") })
+        assertEquals(mapOf("PANVK_KBASE_TILER_IR" to "0"), Graphics.environment("Tensor G3", true) { error("not an Adreno") })
+        assertTrue(Graphics.environment("Tensor G4", false) { -1 }.isEmpty())
+        assertTrue(Graphics.environment("unknown", false) { -1 }.isEmpty())
+        assertTrue(Graphics.environment("SM8550", false) { 0 }.isEmpty())
+        assertEquals(mapOf("FD_DEV_FEATURES" to "enable_tp_ubwc_flag_hint=1"), Graphics.environment("SM8550", false) { 1 })
+        assertEquals(
+            mapOf("PANVK_KBASE_IMPORT_CLEAR" to "1"),
+            Graphics.environment("Kirin 8000", true, mapOf("PANVK_KBASE_IMPORT_CLEAR" to "1")),
+        )
+    }
+
     @Test fun settingsKeepWhatTheyDoNotKnow() { val s = Settings("a=1\nstart.auto=1\n#x=2\nb = c=d \n"); assertEquals("c=d", s["b"]); assertTrue(s.on(Settings.AUTOSTART)); s[Settings.AUTOSTART] = "0"; assertEquals("a=1\nb=c=d\n", s.toString()); s["a"] = "x\ny"; assertEquals("xy", s["a"]) }
     private val notes = "## English\n\nA line.\n\n### Before updating\n- Switch `it` off\n\n### New\n- **One** and [two](https://x)\n- Three\n\n### Container system\n- Mesa\n\n## 日本語\n\n### 新機能\n- 一つ\n- 二つ\n### なぞ\n- x\n### コンテナのシステム\n- メサ\n"
     @Test fun notes() { val e = Notes.read(notes, "en"); assertEquals("A line.", e.intro); assertEquals(listOf(Notes.Kind.BEFORE, Notes.Kind.NEW, Notes.Kind.SYSTEM), e.parts.map { it.first }); assertEquals(listOf("One and two", "Three"), e[Notes.Kind.NEW]); assertEquals(listOf("Switch it off"), e[Notes.Kind.BEFORE])
@@ -162,6 +175,7 @@ class Tests {
         s[Settings.SCALE] = "compact"; assertEquals(760, s.logicalWidth())
         s[Settings.SCALE] = "large"; assertEquals(520, s.logicalWidth())
         s[Settings.KIND] = "pc"; s[Settings.SIZE] = "720"; assertTrue(s.pc); assertFalse(s.tablet); assertEquals(720, s.logicalWidth())
-        assertEquals(55L, Swipe.PATIENCE)
+        assertEquals("auto", s[Settings.WEB_VULKAN])
+        assertEquals(65L, Swipe.PATIENCE)
     }
 }

@@ -244,8 +244,6 @@
     <string name="on_harmonyos_screen_swipe_with">在HarmonyOS画面中，用三指从左侧滑入可打开菜单。</string>
     <string name="on_harmonyos_screen_swipe_with_device">在HarmonyOS画面中，用三指从顶部向下滑动可打开菜单（横屏时从左侧滑入）。</string>
     <string name="performance">性能</string>
-    <string name="overlay_on">已显示悬浮窗</string>
-    <string name="overlay_off">未显示悬浮窗</string>
     <string name="network">网络</string>
     <string name="as_androids">与Android相同</string>
     <string name="apps">应用</string>
@@ -747,7 +745,8 @@
     <string name="orient_landscape">横屏</string>
     <string name="orient_portrait">竖屏</string>
     <string name="temperature">温度</string>
-    <string name="control_section">系统与网络</string>
-    <string name="workspace_section">应用与工具</string>
+    <string name="more_tools_section">更多功能</string>
+    <string name="web_vulkan_title">网页引擎渲染（ArkWeb）</string>
+    <string name="web_vulkan_note">自动模式下 Mali GPU 默认启用原生 Vulkan，避免自带浏览器与内嵌网页卡死；重启容器后生效。</string>
 
 </resources>

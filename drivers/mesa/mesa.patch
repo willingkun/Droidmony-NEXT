@@ -580,6 +580,76 @@
    )
  
    if with_platform_x11
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -544,6 +544,13 @@
+       uint32_t max_texel_buffer_range_elements;
+       uint32_t max_storage_buffer_range_bytes;
+ 
++      bool has_fdm_offset_gmem_clamping_disable;
++
++      /* gen81100 (Adreno 845 / 850) ISA quirks */
++      bool no_cat4_repeat;
++      bool has_half_tex_query_dst;
++      bool has_slow_mova_dpacc_quirk;
++
+       /* There seems to be a HW bug where a dummy prefetch sam.s2en always
+        * reads its src2 from fiber 0. This may cause faults when fiber 0 is a
+        * helper and helpers are disabled. We work around this by keeping
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1483,6 +1483,18 @@
+         [A6XXRegs.REG_A8XX_PC_MODE_CNTL,    0x00003f00],
+     ]
+ 
++a8xx_rb_fdm_raw_magic_regs = [
++        [reg, 0x00c00280 if reg == A6XXRegs.REG_A8XX_PC_UNKNOWN_980B else val]
++        for reg, val in a8xx_base_raw_magic_regs
++    ] + [
++        [A6XXRegs.REG_A8XX_RB_BIN_FOVEAT_XY_FDM_OFFSET + 0, 0x00000000],
++        [A6XXRegs.REG_A8XX_RB_BIN_FOVEAT_XY_FDM_OFFSET + 1, 0x00000000],
++        [A6XXRegs.REG_A8XX_RB_BIN_FOVEAT_XY_FDM_OFFSET + 2, 0x00000000],
++        [A6XXRegs.REG_A8XX_RB_BIN_FOVEAT_XY_FDM_OFFSET + 3, 0x00000000],
++        [A6XXRegs.REG_A8XX_RB_BIN_FOVEAT_XY_FDM_OFFSET + 4, 0x00000000],
++        [A6XXRegs.REG_A8XX_RB_BIN_FOVEAT_XY_FDM_OFFSET + 5, 0x00000000],
++    ]
++
+ a8xx_gen1 = GPUProps(
+         reg_size_vec4 = 96,
+         sysmem_ccu_color_cache_fraction = CCUColorCacheFraction.FULL.value,
+@@ -1736,6 +1748,32 @@
+         wave_granularity = 2,
+         fibers_per_sp = 64 * 2 * 32,
+         raw_magic_regs = a8xx_base_raw_magic_regs,
++    ))
++
++add_gpus([
++        GPUId(chip_id=0xffff44051431, name="Adreno (TM) 850"),
++        GPUId(chip_id=0xffff44041430, name="Adreno (TM) 845"),
++    ], A6xxGPUInfo(
++        CHIP.A8XX,
++        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen2, a8xx_vpc_cache_lg,
++         GPUProps(
++             shading_rate_matches_vk = True,
++             has_fdm_offset_gmem_clamping_disable = True,
++             no_cat4_repeat = True,
++             has_half_tex_query_dst = True,
++             has_slow_mova_dpacc_quirk = True,
++         )],
++        num_ccu = 6,
++        num_slices = 3,
++        tile_align_w = 96,
++        tile_align_h = 32,
++        tile_max_w = 16416,
++        tile_max_h = 16384,
++        num_vsc_pipes = 32,
++        cs_shared_mem_size = 32 * 1024,
++        wave_granularity = 2,
++        fibers_per_sp = 128 * 2 * 16,
++        raw_magic_regs = a8xx_rb_fdm_raw_magic_regs,
+     ))
+ 
+ if __name__ == "__main__":
 --- a/src/freedreno/fdl/fd6_format_table.c
 +++ b/src/freedreno/fdl/fd6_format_table.c
 @@ -387,6 +387,10 @@
@@ -603,6 +673,166 @@
        /* These formats are currently only used for Vulkan, and border colors
         * aren't allowed on these formats in Vulkan because, from the
         * description of VkImageViewCreateInfo:
+--- a/src/freedreno/ir3/ir3.c
++++ b/src/freedreno/ir3/ir3.c
+@@ -2131,7 +2131,7 @@
+    case 3:
+       return opc != OPC_DP2ACC && opc != OPC_DP4ACC;
+    case 4:
+-      return opc != OPC_RCP;
++      return !compiler->info->props.no_cat4_repeat && opc != OPC_RCP;
+    default:
+       return false;
+    }
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -2926,6 +2926,14 @@
+          ir3_split_dest(b, hpos, offset, 0, 4);
+          dst[0] = ir3_COV(b, hpos[0], TYPE_F16, TYPE_F32);
+          dst[1] = ir3_COV(b, hpos[1], TYPE_F16, TYPE_F32);
++      } else if (ctx->compiler->info->props.has_half_tex_query_dst) {
++         offset->cat5.type = TYPE_F16;
++         offset->dsts[0]->flags |= IR3_REG_HALF;
++         offset->dsts[0]->wrmask = 0x3;
++         struct ir3_instruction *half_pos[2];
++         ir3_split_dest(b, half_pos, offset, 0, 2);
++         dst[0] = ir3_COV(b, half_pos[0], TYPE_F16, TYPE_F32);
++         dst[1] = ir3_COV(b, half_pos[1], TYPE_F16, TYPE_F32);
+       } else {
+          offset->cat5.type = TYPE_F32;
+          offset->dsts[0]->wrmask = 0x3;
+@@ -4015,6 +4023,11 @@
+ 
+    if (opc == OPC_GETLOD)
+       type = TYPE_S32;
++
++   bool widen_lod = opc == OPC_GETLOD && tex->def.bit_size == 32 &&
++                    ctx->compiler->info->props.has_half_tex_query_dst;
++   if (widen_lod)
++      type = TYPE_S16;
+ 
+    if (tex->op == nir_texop_txf_ms_fb) {
+       compile_assert(ctx, ctx->so->type == MESA_SHADER_FRAGMENT);
+@@ -4111,6 +4124,8 @@
+    } else {
+       info.flags |= flags;
+       sam = emit_sam(ctx, opc, info, type, MASK(ncomp), col0, col1);
++      if (widen_lod)
++         sam->dsts[0]->flags |= IR3_REG_HALF;
+    }
+ 
+    if (tex->op == nir_texop_block_match_ssd_qcom)
+@@ -4197,7 +4212,8 @@
+ 
+       for (i = 0; i < 2; i++) {
+          dst[i] = ir3_MUL_F(
+-            b, ir3_COV(b, dst[i], TYPE_S32, half ? TYPE_F16 : TYPE_F32), 0,
++            b, ir3_COV(b, dst[i], widen_lod ? TYPE_S16 : TYPE_S32,
++                       half ? TYPE_F16 : TYPE_F32), 0,
+             factor, 0);
+       }
+    }
+@@ -4215,12 +4231,19 @@
+ 
+    dst = ir3_get_def(ctx, &tex->def, 1);
+ 
+-   sam = emit_sam(ctx, OPC_GETINFO, info, dst_type, 1 << idx, NULL, NULL);
++   bool widen = ctx->compiler->info->props.has_half_tex_query_dst &&
++                type_size(dst_type) == 32;
++   type_t hw_type = widen ? half_type(dst_type) : dst_type;
++   sam = emit_sam(ctx, OPC_GETINFO, info, hw_type, 1 << idx, NULL, NULL);
++   if (widen)
++      sam->dsts[0]->flags |= IR3_REG_HALF;
+ 
+    /* even though there is only one component, since it ends
+     * up in .y/.z/.w rather than .x, we need a split_dest()
+     */
+    ir3_split_dest(b, dst, sam, idx, 1);
++   if (widen)
++      dst[0] = ir3_COV(b, dst[0], hw_type, dst_type);
+ 
+    /* The # of levels comes from getinfo.z. We need to add 1 to it, since
+     * the value in TEX_CONST_0 is zero-based.
+@@ -4257,8 +4280,14 @@
+ 
+    lod = ir3_get_src(ctx, &tex->src[lod_idx].src)[0];
+ 
++   bool widen = tex->sampler_dim != GLSL_SAMPLER_DIM_BUF &&
++                ctx->compiler->info->props.has_half_tex_query_dst &&
++                type_size(dst_type) == 32;
+    if (tex->sampler_dim != GLSL_SAMPLER_DIM_BUF) {
+-      sam = emit_sam(ctx, OPC_GETSIZE, info, dst_type, 0b1111, lod, NULL);
++      type_t hw_type = widen ? half_type(dst_type) : dst_type;
++      sam = emit_sam(ctx, OPC_GETSIZE, info, hw_type, 0b1111, lod, NULL);
++      if (widen)
++         sam->dsts[0]->flags |= IR3_REG_HALF;
+    } else {
+       /*
+        * The maximum value which OPC_GETSIZE could return for one dimension
+@@ -4269,6 +4298,11 @@
+    }
+ 
+    ir3_split_dest(b, dst, sam, 0, 4);
++   if (widen) {
++      type_t hw_type = half_type(dst_type);
++      for (unsigned i = 0; i < 4; i++)
++         dst[i] = ir3_COV(b, dst[i], hw_type, dst_type);
++   }
+ 
+    /* Array size actually ends up in .w rather than .z. This doesn't
+     * matter for miplevel 0, but for higher mips the value in z is
+--- a/src/freedreno/ir3/ir3_delay.c
++++ b/src/freedreno/ir3/ir3_delay.c
+@@ -101,9 +101,14 @@
+    if (consumer->opc == OPC_END || consumer->opc == OPC_CHMASK)
+       return 0;
+ 
++   bool quirk_non_alu = compiler->info->props.has_slow_mova_dpacc_quirk &&
++                        (writes_addr0(consumer) || writes_addr1(consumer) ||
++                         assigner->opc == OPC_DP2ACC ||
++                         assigner->opc == OPC_DP4ACC);
++
+    /* assigner must be alu: */
+    if (is_flow(consumer) || is_sfu(consumer) || is_tex(consumer) ||
+-       is_mem(consumer)) {
++       is_mem(consumer) || quirk_non_alu) {
+       return compiler->delay_slots.non_alu;
+    } else {
+       /* In mergedregs mode, there is an extra 2-cycle penalty when half of
+--- a/src/freedreno/ir3/ir3_legalize.c
++++ b/src/freedreno/ir3/ir3_legalize.c
+@@ -516,6 +516,10 @@
+    /* As far as we know, shader outputs don't need any delay. */
+    if (instr->opc == OPC_END || instr->opc == OPC_CHMASK)
+       return 0;
++
++   bool consumer_is_alu = is_alu(instr) &&
++      !(compiler->info->props.has_slow_mova_dpacc_quirk &&
++        (writes_addr0(instr) || writes_addr1(instr)));
+ 
+    unsigned delay = 0;
+    foreach_src_n (src, n, instr) {
+@@ -529,7 +533,7 @@
+ 
+       for (unsigned elem = 0; elem < elems; elem++, num++) {
+          unsigned ready_cycle =
+-            *get_ready_slot(state, src, num, is_alu(instr), true);
++            *get_ready_slot(state, src, num, consumer_is_alu, true);
+          delay = MAX2(delay, MAX2(ready_cycle, src_cycle) - src_cycle);
+ 
+          /* Increment cycle for ALU instructions with (rptN) where sources are
+@@ -607,7 +611,10 @@
+                   if (!matching_size)
+                      continue;
+                } else {
+-                  delay = (consumer_alu && matching_size)
++                  bool slow_dpacc =
++                     compiler->info->props.has_slow_mova_dpacc_quirk &&
++                     (instr->opc == OPC_DP2ACC || instr->opc == OPC_DP4ACC);
++                  delay = (consumer_alu && matching_size && !slow_dpacc)
+                              ? compiler->delay_slots.alu_to_alu
+                              : compiler->delay_slots.non_alu;
+                }
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
 @@ -1729,7 +1729,12 @@
@@ -619,6 +849,20 @@
         !(ir3_shader_debug & (IR3_DBG_NOPREAMBLE | IR3_DBG_NODESCPREFETCH)))
        progress |= OPT(s, ir3_nir_opt_prefetch_descriptors, so);
  
+--- a/src/freedreno/registers/adreno/a6xx.xml
++++ b/src/freedreno/registers/adreno/a6xx.xml
+@@ -1350,8 +1350,9 @@
+ 	</reg32>
+ 
+ 	<bitset name="a8xx_bin_size" inline="yes">
+-		<bitfield name="BINW" low="0" high="9" shr="5" type="uint"/>
+-		<bitfield name="BINH" low="16" high="26" shr="4" type="uint"/>
++		<bitfield name="BINW"          low="0"  high="9"  shr="5" type="uint"/>
++		<bitfield name="BINH"          low="16" high="26" shr="4" type="uint"/>
++		<bitfield name="FDM_OFFSET_EN" low="31" high="31" type="boolean"/>
+ 	</bitset>
+ 
+ 	<reg32 offset="0x0c02" name="VSC_BIN_SIZE" type="a8xx_bin_size" usage="cmd" variants="A8XX"/>
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -431,6 +431,22 @@
@@ -644,6 +888,34 @@
     /* Experiments show that invalidating CCU while it still has data in it
      * doesn't work, so make sure to always flush before invalidating in case
      * any data remains that hasn't yet been made available through a barrier.
+@@ -1040,6 +1056,7 @@
+    bool force_lrz_dis;
+    bool cons_vis_in_binning;
+    bool force_bi_dir_lrz_disable;
++   bool fdm_offset_en;
+ };
+ 
+ template <chip CHIP>
+@@ -1072,7 +1089,8 @@
+    if (CHIP >= A8XX) {
+       tu_crb crb = cs->crb(13);
+ 
+-      crb.add(TPL1_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
++      crb.add(TPL1_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h,
++                                  .fdm_offset_en = p.fdm_offset_en));
+       crb.add(TPL1_A2D_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
+       crb.add(SP_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
+ 
+@@ -1642,6 +1670,9 @@
+          .lrz_feedback_zmode_mask = feedback_mask,
+          .force_lrz_dis = CHIP >= A7XX && disable_lrz,
+          .force_bi_dir_lrz_disable = cmd->state.pass->has_fdm,
++         .fdm_offset_en =
++            phys_dev->info->props.has_fdm_offset_gmem_clamping_disable &&
++            tu_enable_fdm_offset(cmd),
+       });
+ 
+ }
 --- a/src/freedreno/vulkan/tu_formats.cc
 +++ b/src/freedreno/vulkan/tu_formats.cc
 @@ -340,7 +340,8 @@
@@ -1702,11 +1974,18 @@
        if (fp) {
 --- a/src/vulkan/runtime/vk_device.c
 +++ b/src/vulkan/runtime/vk_device.c
-@@ -440,6 +440,8 @@
+@@ -440,6 +440,15 @@
                      const char *file, int line,
                      const char *msg, ...)
  {
-+   mesa_loge("lost: %s:%d: %s", file, line, msg);
++   {
++      char buf[512];
++      va_list ap_log;
++      va_start(ap_log, msg);
++      vsnprintf(buf, sizeof(buf), msg, ap_log);
++      va_end(ap_log);
++      mesa_loge("lost: %s:%d: %s", file, line, buf);
++   }
 +
     /* This flushes out any per-queue device lost messages */
     if (vk_device_is_lost(device))

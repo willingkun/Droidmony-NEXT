@@ -136,13 +136,20 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   ImageView logo; void logo(boolean on) { if (!on) { h.post(() -> { logo.setVisibility(View.GONE); logo.setImageDrawable(null); }); return; } android.graphics.Bitmap b = null; try { byte[] a = java.nio.file.Files.readAllBytes(new File(root, "sys_prod/resource/media/logo/oemlogo.mbn").toPath()); int o = 0; while (o < a.length - 3 && !(a[o] == 0x1f && a[o + 1] == (byte) 0x8b && a[o + 2] == 8)) o++; byte[] p; try (InputStream i = new java.util.zip.GZIPInputStream(new ByteArrayInputStream(a, o, a.length - o))) { p = readBounded(i, 16 << 20); }
       java.nio.ByteBuffer d = java.nio.ByteBuffer.wrap(p).order(java.nio.ByteOrder.LITTLE_ENDIAN); int from = d.getInt(10), w = d.getInt(18), hh = d.getInt(22), n = Math.abs(hh), row = (p.length - from) / n / 2; if (d.getShort(28) == 16 && w > 0 && row >= w) { boolean six = false; for (int i = from + 1; i < p.length; i += 2) if (p[i] < 0) { six = true; break; } int[] c = new int[w * n]; for (int y = 0; y < n; y++) for (int x = 0; x < w; x++) { int q = d.getShort(from + ((hh < 0 ? y : n - 1 - y) * row + x) * 2) & 0xffff, r = six ? q >> 11 : q >> 10 & 31, g = six ? (q >> 5 & 63) * 255 / 63 : (q >> 5 & 31) * 255 / 31; c[y * w + x] = 0xff000000 | r * 255 / 31 << 16 | g << 8 | (q & 31) * 255 / 31; } b = android.graphics.Bitmap.createBitmap(c, w, n, android.graphics.Bitmap.Config.ARGB_8888); } } catch (IOException | RuntimeException e) { }
     android.graphics.Bitmap z = b; h.post(() -> { logo.setImageBitmap(z); logo.setVisibility(View.VISIBLE); }); }
-  java.lang.Process run(File out, String... a) throws IOException { ProcessBuilder p = new ProcessBuilder(a); p.environment().clear(); p.environment().put("PATH", "/system/bin:/bin"); p.redirectErrorStream(true); out.delete(); p.redirectOutput(ProcessBuilder.Redirect.appendTo(out)); return p.start(); }
+  final java.nio.ByteBuffer evBuf = java.nio.ByteBuffer.allocate(24 * 128).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+  java.lang.Process run(File out, String... a) throws IOException { return run(out, Collections.emptyMap(), a); }
+  java.lang.Process run(File out, Map<String, String> env, String... a) throws IOException { ProcessBuilder p = new ProcessBuilder(a); p.environment().clear(); p.environment().put("PATH", "/system/bin:/bin"); if (env != null) p.environment().putAll(env); p.redirectErrorStream(true); out.delete(); p.redirectOutput(ProcessBuilder.Redirect.appendTo(out)); return p.start(); }
   void dirs() { for (String d : "log mnt/sandbox mnt/data updater eng_system eng_chipset module_update dev/unix/socket dev/memcg dev/cpuset dev/cpuctl dev/__parameters__ dev/shm data/cache/msh_shaders storage config cust data tmp sys".split(" ")) new File(root, d).mkdirs(); new File(base, "run").mkdirs(); }
   static void wipe(File f) { File[] l = f.listFiles(); if (l != null) for (File x : l) { if (!java.nio.file.Files.isSymbolicLink(x.toPath())) wipe(x); x.delete(); } }
   static FileDescriptor touch, keys; static int down;
   /** HarmonyOS reads the fingers from a pipe that it takes for the kernel's touch screen (runtime/dev.cc answers its questions about it). These files describe it as the kernel would. */
+  /** 仅平板模式向 HarmonyOS 暴露手写笔能力位并写入 pen 标记；普通手机保持纯净电容屏避免干扰多指识别。 */
   void touchscreen() throws Exception { File in = new File(root, "dev/input"), sys = new File(root, "sys"), cl = new File(sys, "class/input"), ch = new File(sys, "dev/char"); wipe(in); wipe(new File(sys, "dev")); wipe(new File(sys, "devices/virtual/input")); wipe(cl); for (File f : new File[]{in, ch, cl}) f.mkdirs(); down = 0; penState = 0; java.util.Arrays.fill(slotId, -1);
-    android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds(); touch = device(0, "msh touch screen", "PROP=2\nEV=b\nKEY=403 0 0 0 0 0\nABS=6e38000001000003\n"); put(new File(sys, "devices/virtual/input/input0/size"), (pc || tablet) && width > 0 ? width + " " + height : b.width() + " " + b.height()); keys = device(1, "msh keys", "PROP=0\nEV=3\nKEY=40000000 1e000000000000 0\n"); board = mouse = null; devices(); }
+    android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds();
+    String cap = tablet ? "PROP=2\nEV=b\nKEY=403 0 0 0 0 0\nABS=6e38000001000003\n" : "PROP=2\nEV=b\nKEY=400 0 0 0 0 0\nABS=260800000000003\n";
+    touch = device(0, "msh touch screen", cap);
+    if (tablet) put(new File(sys, "devices/virtual/input/input0/pen"), "1\n");
+    put(new File(sys, "devices/virtual/input/input0/size"), (pc || tablet) && width > 0 ? width + " " + height : b.width() + " " + b.height()); keys = device(1, "msh keys", "PROP=0\nEV=3\nKEY=40000000 1e000000000000 0\n"); board = mouse = null; devices(); }
   FileDescriptor device(int n, String name, String what) throws Exception { File dev = new File(root, "sys/devices/virtual/input/input" + n), ev = new File(dev, "event" + n); ev.mkdirs(); put(new File(dev, "name"), name + "\n"); put(new File(dev, "uevent"), "PRODUCT=6/1/1/1\nNAME=\"" + name + "\"\nPHYS=\"msh/input" + n + "\"\n" + what); put(new File(ev, "uevent"), "MAJOR=13\nMINOR=" + (64 + n) + "\nDEVNAME=input/event" + n + "\n"); put(new File(ev, "dev"), "13:" + (64 + n) + "\n");
     Os.symlink("../../../../../class/input", dev + "/subsystem"); Os.symlink("../../../../../../class/input", ev + "/subsystem"); Os.symlink("../../devices/virtual/input/input" + n, root + "/sys/class/input/input" + n); Os.symlink("../../devices/virtual/input/input" + n + "/event" + n, root + "/sys/class/input/event" + n); Os.symlink("../../devices/virtual/input/input" + n + "/event" + n, root + "/sys/dev/char/13:" + (64 + n));
     String p = root + "/dev/input/event" + n; Os.mkfifo(p, 0600); Os.chmod(p, 01660 | n); return Os.open(p, OsConstants.O_RDWR | OsConstants.O_NONBLOCK, 0); }
@@ -210,10 +217,10 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   static int pressOf(float p, boolean pen) { return !pen && p <= 0f ? 1024 : Math.max(1, Math.min(4095, Math.round(p * 4095f))); }
   static int sizeOf(float v) { return Math.max(1, Math.min(512, Math.round(v))); }
   void forgetFingers() { if (down != 0 && leaving == 0) { leaving = 1; leave(); } }
-  void leave() { int k = leaving++; long t = SystemClock.uptimeMillis() * 1000000; java.nio.ByteBuffer o = java.nio.ByteBuffer.allocate(24 * 128).order(java.nio.ByteOrder.LITTLE_ENDIAN); float step = 64 * getResources().getDisplayMetrics().density; boolean first = true, last = k > 10; if (last) leaving = 0;
-    for (int s = 0; s < 10; s++) if ((down >> s & 1) != 0) { ev(o, t, 3, 0x2f, s); if (last) { ev(o, t, 3, 0x39, -1); slotId[s] = -1; continue; } if (k > 1) { atX[s] = fromX[s] + (k & 1); /* a finger that does not move at all is not heard of, and its speed not either */ atY[s] = fromY[s]; } else if (Math.hypot(atX[s] - fromX[s], atY[s] - fromY[s]) < step) atY[s] = fromY[s] + (fromY[s] < step * 2 ? step : -step); place(o, t, Math.round(atX[s]), Math.round(atY[s]), 1024, 16, 16, 0, first); first = false; }
-    if (last) { down = 0; ev(o, t, 1, 0x14a, 0); if ((penState & 1) != 0) ev(o, t, 1, 0x140, 0); if ((penState & 2) != 0) ev(o, t, 1, 0x141, 0); penState = 0; } send(o, t); if (!last) h.postDelayed(leave, k == 1 ? 40 : 16); }
-  static void place(java.nio.ByteBuffer o, long t, int x, int y, int pr, int maj, int min, int tool, boolean first) { ev(o, t, 3, 0x35, x); ev(o, t, 3, 0x36, y); ev(o, t, 3, 0x3a, pr); ev(o, t, 3, 0x30, maj); ev(o, t, 3, 0x31, min); ev(o, t, 3, 0x37, tool); if (first) { ev(o, t, 3, 0, x); ev(o, t, 3, 1, y); ev(o, t, 3, 0x18, pr); } }
+  void leave() { int k = leaving++; long t = SystemClock.uptimeMillis() * 1000000; java.nio.ByteBuffer o = evBuf; o.clear(); float step = 64 * getResources().getDisplayMetrics().density; boolean first = true, last = k > 10; if (last) leaving = 0;
+    for (int s = 0; s < 10; s++) if ((down >> s & 1) != 0) { if (o.remaining() < 24 * 12) break; ev(o, t, 3, 0x2f, s); if (last) { ev(o, t, 3, 0x39, -1); slotId[s] = -1; continue; } if (k > 1) { atX[s] = fromX[s] + (k & 1); /* a finger that does not move at all is not heard of, and its speed not either */ atY[s] = fromY[s]; } else if (Math.hypot(atX[s] - fromX[s], atY[s] - fromY[s]) < step) atY[s] = fromY[s] + (fromY[s] < step * 2 ? step : -step); place(o, t, Math.round(atX[s]), Math.round(atY[s]), 1024, 16, 16, 0, first, tablet); first = false; }
+    if (last) { down = 0; ev(o, t, 1, 0x14a, 0); if (tablet) { if ((penState & 1) != 0) ev(o, t, 1, 0x140, 0); if ((penState & 2) != 0) ev(o, t, 1, 0x141, 0); } penState = 0; } send(o, t); if (!last) h.postDelayed(leave, k == 1 ? 40 : 16); }
+  static void place(java.nio.ByteBuffer o, long t, int x, int y, int pr, int maj, int min, int tool, boolean first, boolean usePen) { ev(o, t, 3, 0x35, x); ev(o, t, 3, 0x36, y); ev(o, t, 3, 0x3a, pr); ev(o, t, 3, 0x30, maj); ev(o, t, 3, 0x31, min); if (usePen) ev(o, t, 3, 0x37, tool); if (first) { ev(o, t, 3, 0, x); ev(o, t, 3, 1, y); if (usePen) ev(o, t, 3, 0x18, pr); } }
   static void send(java.nio.ByteBuffer o, long t) { ev(o, t, 0, 0, 0); try { Os.write(touch, o.array(), 0, o.position()); } catch (Exception x) { } }
   public boolean onTouch(View v, MotionEvent e) { if (touch == null) return true; if (e.isFromSource(InputDevice.SOURCE_MOUSE) && (rec == null || !rec.official)) return mouse(e); return fingers(v, e); }
   boolean fingers(View v, MotionEvent e) {
@@ -223,41 +230,46 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     if (a == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(e);
     if (a == MotionEvent.ACTION_MOVE) {
       int hs = e.getHistorySize();
-      for (int hi = 0; hi < hs; hi++) {
-        java.nio.ByteBuffer ho = java.nio.ByteBuffer.allocate(24 * 128).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      int from = Math.max(0, hs - 4); // 最多回放最近 4 个历史采样点，避免 FIFO 拥堵丢掉抬手事件
+      for (int hi = from; hi < hs; hi++) {
+        java.nio.ByteBuffer ho = evBuf; ho.clear();
         long ht = e.getHistoricalEventTime(hi) * 1000000L; boolean any = false, prim = true;
         for (int i = 0; i < n; i++) {
+          if (ho.remaining() < 24 * 12) break;
           int s = slotOf(e.getPointerId(i), false); if (s < 0) continue;
-          int tt = e.getToolType(i); boolean pen = tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER;
+          int tt = e.getToolType(i); boolean pen = tablet && (tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER);
           int x = Math.max(0, Math.round(e.getHistoricalX(i, hi))), y = Math.max(0, Math.round(e.getHistoricalY(i, hi)));
           ev(ho, ht, 3, 0x2f, s);
-          place(ho, ht, x, y, pressOf(e.getHistoricalPressure(i, hi), pen), sizeOf(e.getHistoricalTouchMajor(i, hi)), sizeOf(e.getHistoricalTouchMinor(i, hi)), pen ? 1 : 0, prim);
+          place(ho, ht, x, y, pressOf(e.getHistoricalPressure(i, hi), pen), sizeOf(e.getHistoricalTouchMajor(i, hi)), sizeOf(e.getHistoricalTouchMinor(i, hi)), pen ? 1 : 0, prim, tablet);
           atX[s] = x; atY[s] = y; prim = false; any = true;
         }
         if (any) send(ho, ht);
       }
     }
-    java.nio.ByteBuffer o = java.nio.ByteBuffer.allocate(24 * 128).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    java.nio.ByteBuffer o = evBuf; o.clear();
     long t = Build.VERSION.SDK_INT >= 34 ? e.getEventTimeNanos() : e.getEventTime() * 1000000L;
     int before = down, wantPen = 0; boolean prim = true;
     for (int i = 0; i < n; i++) {
+      if (o.remaining() < 24 * 12) break;
       boolean up = a == MotionEvent.ACTION_UP || (a == MotionEvent.ACTION_POINTER_UP && i == ai);
       int s = slotOf(e.getPointerId(i), !up); if (s < 0) continue;
       boolean first = (down >> s & 1) == 0; if (up && first) continue;
       ev(o, t, 3, 0x2f, s);
       if (up) { ev(o, t, 3, 0x39, -1); down &= ~(1 << s); slotId[s] = -1; continue; }
       if (first) { ev(o, t, 3, 0x39, ++track & 0xffff); down |= 1 << s; }
-      int tt = e.getToolType(i); boolean pen = tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER;
-      if (tt == MotionEvent.TOOL_TYPE_STYLUS) wantPen |= 1; else if (tt == MotionEvent.TOOL_TYPE_ERASER) wantPen |= 2;
+      int tt = e.getToolType(i); boolean pen = tablet && (tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER);
+      if (tablet) { if (tt == MotionEvent.TOOL_TYPE_STYLUS) wantPen |= 1; else if (tt == MotionEvent.TOOL_TYPE_ERASER) wantPen |= 2; }
       int x = Math.max(0, Math.round(e.getX(i))), y = Math.max(0, Math.round(e.getY(i)));
-      place(o, t, x, y, pressOf(e.getPressure(i), pen), sizeOf(e.getTouchMajor(i)), sizeOf(e.getTouchMinor(i)), pen ? 1 : 0, prim);
+      place(o, t, x, y, pressOf(e.getPressure(i), pen), sizeOf(e.getTouchMajor(i)), sizeOf(e.getTouchMinor(i)), pen ? 1 : 0, prim, tablet);
       if (first) { fromX[s] = x; fromY[s] = y; } atX[s] = x; atY[s] = y; prim = false;
     }
     if ((before == 0) != (down == 0)) ev(o, t, 1, 0x14a, down == 0 ? 0 : 1);
-    if (down == 0) wantPen = 0;
-    if ((wantPen & 1) != (penState & 1)) ev(o, t, 1, 0x140, (wantPen & 1) != 0 ? 1 : 0);
-    if ((wantPen & 2) != (penState & 2)) ev(o, t, 1, 0x141, (wantPen & 2) != 0 ? 1 : 0);
-    penState = wantPen;
+    if (tablet) {
+      if (down == 0) wantPen = 0;
+      if ((wantPen & 1) != (penState & 1)) ev(o, t, 1, 0x140, (wantPen & 1) != 0 ? 1 : 0);
+      if ((wantPen & 2) != (penState & 2)) ev(o, t, 1, 0x141, (wantPen & 2) != 0 ? 1 : 0);
+      penState = wantPen;
+    }
     send(o, t); return true;
   }
   static int track; static void ev(java.nio.ByteBuffer o, long t, int type, int code, int v) { o.putLong(t / 1000000000).putLong(t % 1000000000 / 1000).putShort((short) type).putShort((short) code).putInt(v); }
@@ -281,6 +293,51 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     f = new File(root, "sys_prod/etc/audio/audio_effect_config.xml"); if (f.exists()) put(f, Store.read(f).replaceAll("\\s*<devicePort type=\"DEVICE_TYPE_MIC\" effectChain=\"EFFECTCHAIN_(RECORD|TRANS|VOICE_MESSAGE)\"/>", ""));
     // HarmonyOS keeps volumes of its own (music, calls, alarms...), below Android's: the volume keys change those. An earlier Droidmony started the music at full: back to the firmware's value
     f = new File(root, "sys_prod/etc/audio/audio_volume_config.xml"); if (f.exists()) { String was = Store.read(f), now = was.replaceAll("(type=\"MUSIC\" minidx=\"0\" maxidx=\"15\" defaultidx=\")15", "$1" + (pc ? 8 : 5)); if (!now.equals(was)) put(f, now); } }
+  /** 按配置幂等切换 ArkWeb 渲染后端（Mali 自动启用原生 Vulkan，规避 EGL/Zink GL_GUILTY_CONTEXT_RESET_KHR 导致浏览器与内嵌网页卡死）。 */
+  void applyWebVulkan() {
+    String mode = conf.get(droidmony.Settings.WEB_VULKAN);
+    boolean wantVulkan = "on".equals(mode) || ("auto".equals(mode) && Limits.INSTANCE.getMali());
+    List<File> targets = new ArrayList<>();
+    File defCfg = new File(root, "system/etc/web/web_config.xml");
+    if (defCfg.isFile()) targets.add(defCfg);
+    File varDir = new File(root, "system/variant");
+    File[] vars = varDir.listFiles();
+    if (vars != null) {
+      for (File v : vars) {
+        File vc = new File(v, "base/etc/web/web_config.xml");
+        if (vc.isFile()) targets.add(vc);
+      }
+    }
+    File bakDir = new File(base, "web_config_bak");
+    for (File f : targets) {
+      try {
+        String rel = root.toPath().relativize(f.toPath()).toString().replace('/', '_').replace('\\', '_');
+        File bak = new File(bakDir, rel);
+        if (!bak.isFile()) {
+          bakDir.mkdirs();
+          java.nio.file.Files.copy(f.toPath(), bak.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        String orig = Store.read(bak);
+        if (orig.isEmpty()) continue;
+        String want;
+        if (wantVulkan) {
+          if (orig.contains("<enableVulkanConfig>")) {
+            want = orig.replaceAll("<enableVulkan>\\s*false\\s*</enableVulkan>", "<enableVulkan>true</enableVulkan>");
+          } else if (orig.contains("</initConfig>")) {
+            String block = "        <enableVulkanConfig>\n            <enableVulkan>true</enableVulkan>\n        </enableVulkanConfig>\n    </initConfig>";
+            want = orig.replaceFirst("</initConfig>", block);
+          } else {
+            want = orig;
+          }
+        } else {
+          want = orig;
+        }
+        if (!want.equals(Store.read(f))) put(f, want);
+      } catch (IOException e) {
+        android.util.Log.w("msh", "web_config: " + f, e);
+      }
+    }
+  }
   /** No suspend to disk: "Power off" on the computer's HarmonyOS tries that first, and only when it has failed, ten seconds and a login page later, it really switches off. The setting is taken from the firmware's file when the data are new, later it is in the settings' database (and its copy). */
   void hibernate() throws IOException { File f = new File(root, "sys_prod/etc/settings_data/default_settings.json"); if (f.exists()) { String was = Store.read(f), now = was.replaceAll("(\"settings.power.(?:enable_hibernate|hibernate_flag)\",\\s*\"value\"\\s*:\\s*\")1", "$10"); if (!now.contains("hibernate_flag")) now = now.replaceFirst("\\{\\s*\"name\": \"settings.power.enable_hibernate\"", "{ \"name\": \"settings.power.hibernate_flag\", \"value\": \"0\" },\n    $0"); if (!now.equals(was)) put(f, now); }
     for (String n : new String[]{"settingsdata.db", "settingsdata_slave.db"}) { f = new File(root, "data/app/el1/0/database/com.ohos.settingsdata/entry/rdb/" + n); if (f.exists()) try (android.database.sqlite.SQLiteDatabase d = android.database.sqlite.SQLiteDatabase.openDatabase(f.getPath(), null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE | android.database.sqlite.SQLiteDatabase.NO_LOCALIZED_COLLATORS | android.database.sqlite.SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING, x -> { })) { boolean on; try (android.database.Cursor c = d.rawQuery("select 1 from SETTINGSDATA where KEYWORD in ('settings.power.enable_hibernate','settings.power.hibernate_flag') and VALUE='1'", null)) { on = c.moveToFirst(); } if (on) d.execSQL("update SETTINGSDATA set VALUE='0' where KEYWORD in ('settings.power.enable_hibernate','settings.power.hibernate_flag')"); } catch (RuntimeException e) { android.util.Log.w("msh", "settings: " + e); } } }
@@ -344,7 +401,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       quick = !menu && SystemClock.elapsedRealtime() - t < 60000 ? quick + 1 : 0; if (quick == 3) { quick = 0; menu = true; } } } // three starts in a row that ended within a minute: something is broken, the menu can help
   /** One run; true if HarmonyOS wanted to be switched off. */
   boolean once(int me) throws Exception { monitor.setPhase(droidmony.Stage.PREPARE); if (!new File(root, "system/bin/init").exists()) { bad = Refusal.of(this, new File(root, "system/bin/init") + ": no such file"); return false; }
-    if (init == null || !init.isAlive()) { wipe(new File(root, "dev/unix")); wipe(new File(root, "dev/__parameters__")); dirs(); answered.await(2, java.util.concurrent.TimeUnit.MINUTES); if (pc) { sized.await(10, java.util.concurrent.TimeUnit.SECONDS); if (width == 0) { bad = Refusal.of(this, "The screen did not turn on its side."); return false; } } Refusal no = Installer.before(this, id, conf, eye); if (no == Installer.NOT_NOW) { h.post(this::finishAndRemoveTask); return false; } if (no != null) { bad = no; return false; } h.post(report::hide); screen(); identity(); touchscreen(); cable(); SharedFiles.update(this, id, conf.on("files.share"), name()); Journal.turn(base); logged = false; helper(); init = run(new File(base, "run/init.log"), rt, "1" + root.getPath(), "/system/bin/init", "/bin/init", "--second-stage", "0"); }
+    if (init == null || !init.isAlive()) { wipe(new File(root, "dev/unix")); wipe(new File(root, "dev/__parameters__")); dirs(); answered.await(2, java.util.concurrent.TimeUnit.MINUTES); if (pc) { sized.await(10, java.util.concurrent.TimeUnit.SECONDS); if (width == 0) { bad = Refusal.of(this, "The screen did not turn on its side."); return false; } } Refusal no = Installer.before(this, id, conf, eye); if (no == Installer.NOT_NOW) { h.post(this::finishAndRemoveTask); return false; } if (no != null) { bad = no; return false; } h.post(report::hide); screen(); applyWebVulkan(); identity(); touchscreen(); cable(); SharedFiles.update(this, id, conf.on("files.share"), name()); Journal.turn(base); logged = false; helper(); init = run(new File(base, "run/init.log"), Gpu.environment(), rt, "1" + root.getPath(), "/system/bin/init", "/bin/init", "--second-stage", "0"); }
     monitor.setPhase(droidmony.Stage.INIT);
     int few = 0, dark = 0; boolean drawn = false; byte[] mshHead = new byte[4]; for (int k = 0; mine(me); k++) { if (!drawn && frames() > 0) { drawn = true; logo(false); show(""); } if (!init.isAlive()) { int e = init.exitValue(); droidmony.Fault x = mine(me) && !menu ? monitor.over(e) : null; if (x != null) bad = Refusal.of(this, x, monitor.report(x.getProgram())); return e == 43; } droidmony.Fault x = monitor.fault(); if (x != null) { bad = Refusal.of(this, x, monitor.report(x.getProgram())); return false; } if (menu) { monitor.setPhase(droidmony.Stage.STOPPING); orderly(); return false; } command(); changed(); knob(); if (net != null) { net.traffic(); if (k % 8 == 0) net.radio(); } Journal.trim(base); if (drawn && !logged && conf.on("log.all")) { logged = true; run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog"); }
       int n = frames() > 0 ? ((drawn && few == 0 && k % 3 != 0) ? 8 : countMsh(8, mshHead)) : 8;

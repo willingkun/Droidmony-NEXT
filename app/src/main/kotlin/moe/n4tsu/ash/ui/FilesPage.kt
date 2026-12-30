@@ -33,7 +33,7 @@ import java.io.IOException
     Page(t(R.string.files), back, "/$path", actions = { IconButton({ put.launch(arrayOf("*/*")) }, shapes = IconButtonDefaults.shapes()) { Sign(R.drawable.ic_upload_file, t(R.string.add_a_file_to_this)) } }, bottom = { SnackbarHost(bar, Modifier.navigationBarsPadding()) }) { p ->
         val r = files; LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, p.calculateTopPadding() + 8.dp, 16.dp, p.calculateBottomPadding() + 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
             if (path.isEmpty()) item("share-card") {
-                Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp), androidx.compose.foundation.shape.RoundedCornerShape(28.dp), MaterialTheme.colorScheme.surfaceBright) {
+                Surface(Modifier.fillMaxWidth().padding(bottom = 8.dp), androidx.compose.foundation.shape.RoundedCornerShape(22.dp), MaterialTheme.colorScheme.surfaceBright) {
                     Column(Modifier.padding(18.dp), Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Sign(R.drawable.ic_folder, tint = MaterialTheme.colorScheme.primary)

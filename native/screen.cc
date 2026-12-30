@@ -311,6 +311,8 @@ static bool unseen; // while HarmonyOS starts it is told to draw, slowly, though
 static void*beat_looper; static u32 beat_armed;
 static void beat_wake(){ void*lp=__atomic_load_n(&beat_looper,__ATOMIC_ACQUIRE); if(lp)ALooper_wake(lp); }
 static void ltpo_relax(){
+  // 性能模式不主动释放高刷投票，避免部分 ROM 频繁切换刷新率造成掉帧或抖动
+  if(__atomic_load_n(&perf_mode,__ATOMIC_RELAXED)==1)return;
   sl.lock();
   if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)){
     Tx*t=ASurfaceTransaction_create();
@@ -323,7 +325,9 @@ static void ltpo_relax(){
 static void beat(u64 t,void*c){
   bool vis=__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE);
   bool un=__atomic_load_n(&unseen,__ATOMIC_ACQUIRE);
-  bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0;
+  // 首帧到达前始终保持 VSync，杜绝开机过渡期因 D_VSYNC_CTL(0) 门控错位永久停帧
+  bool no_pic=__atomic_load_n(&frames,__ATOMIC_RELAXED)==0;
+  bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0||no_pic;
   if(!vis&&!un){
     __atomic_store_n(&beat_armed,0,__ATOMIC_RELEASE);
     return;
@@ -357,18 +361,20 @@ static void*beats(void*){
   for(;;){
     bool vis=__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE);
     bool un=__atomic_load_n(&unseen,__ATOMIC_ACQUIRE);
-    bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0;
+    bool no_pic=__atomic_load_n(&frames,__ATOMIC_RELAXED)==0;
+    bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0||no_pic;
     bool need_beat=un||(vis&&vw);
     if(need_beat&&!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)){
       __atomic_store_n(&beat_armed,1,__ATOMIC_RELEASE);
       AChoreographer_postFrameCallback64(c,beat,c);
     }
     int wait_ms=-1;
-    if(!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)&&vis&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)){
+    // 均衡/省电模式将静止释放高刷的等待时间放宽到 1500 ms，避免频繁 LTPO 切档引起闪屏或卡顿
+    if(!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)&&vis&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)&&__atomic_load_n(&perf_mode,__ATOMIC_RELAXED)!=1){
       timespec x; clock_gettime(1,&x); u64 now_ns=(u64)x.s*1000000000+(u64)x.n;
       u64 last=__atomic_load_n(&last_show_ns,__ATOMIC_ACQUIRE);
-      if(now_ns>=last+500000000ull)ltpo_relax();
-      else wait_ms=(int)((last+500000000ull-now_ns)/1000000ull)+10;
+      if(now_ns>=last+1500000000ull)ltpo_relax();
+      else wait_ms=(int)((last+1500000000ull-now_ns)/1000000ull)+10;
     }
     ALooper_pollOnce(wait_ms,nullptr,nullptr,nullptr);
   }
@@ -399,7 +405,7 @@ static Snd*sound(int s,DMsg&m){ const bool mic=m.type==D_MIC; Snd*q=new Snd; int
 #include "video.h"
 // memory for a picture that is never shown (D_PLAIN). The file keeps it, the buffer's own object is not needed.
 static void plain(int s,DMsg&m){ AHBDesc d; memset(&d,0,sizeof d); d.w=(u32)m.size; d.h=d.layers=1; d.format=0x21; d.usage=3|0x30|1u<<24; AHB*b=nullptr; int fd=-1,e=m.size&&m.size<1u<<31?AHardwareBuffer_allocate(&d,&b):-22; if(!e){ const NH*h=AHardwareBuffer_getNativeHandle(b); int mem=pixels(h,m.size); u64 st[32]; if(mem>=0&&!fstat(mem,st)&&st[6]>=m.size)fd=mem; } if(fd<0)LOG("%llu bytes: %d",(unsigned long long)m.size,e); put(s,m,D_HEAD,fd); if(b)AHardwareBuffer_release(b); }
-static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_ALLOC)alloc(s,*m); else if(m->type==D_PLAIN)plain(s,*m); else if(m->type==D_VSYNC_CTL){ __atomic_store_n(&vsync_wanted,m->n?1u:0u,__ATOMIC_RELEASE); if(m->n)beat_wake(); } else if(m->type==D_POWER){ if(m->n&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE))let_go(__atomic_exchange_n(&slept,hold(),__ATOMIC_ACQ_REL)); __atomic_store_n(&off,m->n!=0,__ATOMIC_RELEASE); if(m->n){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); } else beat_wake(); LOG("HarmonyOS' screen: %s",off?"off":"on"); } else if(m->type==D_AUDIO||m->type==D_MIC){ sound_end(snd); snd=sound(s,*m); } else if(m->type==D_CAMERA){ static void(*go)(int); if(!go)if(void*l=dlopen("libcam.so",2))go=(void(*)(int))dlsym(l,"cam_serve"); for(int i=0;i<n;i++)close(fds[i]); if(go)go(s); break; } else if(m->type==D_VIDEO){ video(s,*m,n?fds[0]:-1); for(int i=0;i<n;i++)close(fds[i]); break; } else if(m->type==D_FREE)buf_drop(m->seq,0,true); else if(m->type==D_SHOW){ show(*m,fds,n); continue; } else if(m->type==D_DISPLAY){ while(!W)usleep(20000); m->type=D_HELLO; m->w=W; m->h=H; m->hz=HZ; m->dpi=DPI; put(s,*m,D_HEAD,-1); quick(); cl.lock(); comp=s; cl.unlock(); LOG("display driver connected: %dx%d %d Hz",W,H,HZ); } for(int i=0;i<n;i++)close(fds[i]); }
+static void*serve(void*p){ int s=(int)(long)p; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_ALLOC)alloc(s,*m); else if(m->type==D_PLAIN)plain(s,*m); else if(m->type==D_VSYNC_CTL){ u32 want=(m->n||__atomic_load_n(&frames,__ATOMIC_RELAXED)==0)?1u:0u; __atomic_store_n(&vsync_wanted,want,__ATOMIC_RELEASE); if(want)beat_wake(); } else if(m->type==D_POWER){ if(m->n&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE))let_go(__atomic_exchange_n(&slept,hold(),__ATOMIC_ACQ_REL)); __atomic_store_n(&off,m->n!=0,__ATOMIC_RELEASE); if(m->n){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); } else { __atomic_store_n(&vsync_wanted,1u,__ATOMIC_RELEASE); beat_wake(); } LOG("HarmonyOS' screen: %s",off?"off":"on"); } else if(m->type==D_AUDIO||m->type==D_MIC){ sound_end(snd); snd=sound(s,*m); } else if(m->type==D_CAMERA){ static void(*go)(int); if(!go)if(void*l=dlopen("libcam.so",2))go=(void(*)(int))dlsym(l,"cam_serve"); for(int i=0;i<n;i++)close(fds[i]); if(go)go(s); break; } else if(m->type==D_VIDEO){ video(s,*m,n?fds[0]:-1); for(int i=0;i<n;i++)close(fds[i]); break; } else if(m->type==D_FREE)buf_drop(m->seq,0,true); else if(m->type==D_SHOW){ show(*m,fds,n); continue; } else if(m->type==D_DISPLAY){ while(!W)usleep(20000); m->type=D_HELLO; m->w=W; m->h=H; m->hz=HZ; m->dpi=DPI; put(s,*m,D_HEAD,-1); quick(); cl.lock(); comp=s; cl.unlock(); LOG("display driver connected: %dx%d %d Hz",W,H,HZ); } for(int i=0;i<n;i++)close(fds[i]); }
   cl.lock(); if(comp==s)comp=-1; cl.unlock(); sound_end(snd); close(s); delete m; return nullptr; }
 static void*door(void*p){ int l=(int)(long)p; for(;;){ int s=accept4(l,nullptr,nullptr,02000000); if(s<0){ usleep(10000); continue; } u32 who[3]={0,~0u,0},n=12; getsockopt(s,1,17,who,&n); long t; if(who[1]!=getuid()||pthread_create(&t,nullptr,serve,(void*)(long)s))close(s); } return nullptr; }
 // the address: the one the runtime makes of MSHDISP (runtime/sys.cc, sun()), with the number of this run of HarmonyOS in it
@@ -478,4 +484,4 @@ J void Java_moe_n4tsu_ash_Main_rate(void*,void*,int hz){
   }
   sl.unlock();
 }
-J void Java_moe_n4tsu_ash_Main_surface(void*env,void*,void*surface,int w,int h,int hz,int dpi){ sl.lock(); __atomic_store_n(&visible,false,__ATOMIC_RELEASE); __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); if(root){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_reparent(t,root,nullptr); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); for(int i=0;i<D_MAXL;i++){ ASurfaceControl_release(sc[i]); sc[i]=nullptr; if(onsc[i])buf_drop(onsc[i],1,false); onsc[i]=0; shown[i]=false; over[i]=0; } ASurfaceControl_release(root); root=nullptr; } if(surface){ Win*n=ANativeWindow_fromSurface(env,surface); root=ASurfaceControl_createFromWindow(n,"msh"); if(root)for(auto&s:sc)s=ASurfaceControl_create(root,"msh layer"); ANativeWindow_release(n); if(!W){ W=w; H=h; HZ=hz; DPI=dpi; } else if(hz>HZ){ HZ=hz; } pace=hz; __atomic_store_n(&visible,root!=nullptr,__ATOMIC_RELEASE); if(root&&now_n)again(); LOG("surface %dx%d %d Hz",w,h,hz); } sl.unlock(); if(!__atomic_load_n(&visible,__ATOMIC_ACQUIRE)){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); } else beat_wake(); }
+J void Java_moe_n4tsu_ash_Main_surface(void*env,void*,void*surface,int w,int h,int hz,int dpi){ sl.lock(); __atomic_store_n(&visible,false,__ATOMIC_RELEASE); __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); if(root){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_reparent(t,root,nullptr); ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t); for(int i=0;i<D_MAXL;i++){ ASurfaceControl_release(sc[i]); sc[i]=nullptr; if(onsc[i])buf_drop(onsc[i],1,false); onsc[i]=0; shown[i]=false; over[i]=0; } ASurfaceControl_release(root); root=nullptr; } if(surface){ Win*n=ANativeWindow_fromSurface(env,surface); root=ASurfaceControl_createFromWindow(n,"msh"); if(root)for(auto&s:sc)s=ASurfaceControl_create(root,"msh layer"); ANativeWindow_release(n); if(!W){ W=w; H=h; HZ=hz; DPI=dpi; } else if(hz>HZ){ HZ=hz; } pace=hz; __atomic_store_n(&visible,root!=nullptr,__ATOMIC_RELEASE); if(root&&now_n)again(); LOG("surface %dx%d %d Hz",w,h,hz); } sl.unlock(); if(!__atomic_load_n(&visible,__ATOMIC_ACQUIRE)){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); } else { __atomic_store_n(&vsync_wanted,1u,__ATOMIC_RELEASE); beat_wake(); } }

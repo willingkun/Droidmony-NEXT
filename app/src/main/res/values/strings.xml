@@ -269,8 +269,6 @@
     <string name="on_harmonyos_screen_swipe_with">On HarmonyOS\' screen, swipe with three fingers from the left for the menu.</string>
     <string name="on_harmonyos_screen_swipe_with_device">On HarmonyOS\' screen, swipe with three fingers from the top for the menu (from the left when it lies on its side).</string>
     <string name="performance">Performance</string>
-    <string name="overlay_on">Overlay on</string>
-    <string name="overlay_off">Overlay off</string>
     <string name="network">Network</string>
     <string name="as_androids">As Android\'s</string>
     <string name="apps">Apps</string>
@@ -836,7 +834,8 @@
     <string name="orient_landscape">Landscape</string>
     <string name="orient_portrait">Portrait</string>
     <string name="temperature">Temp</string>
-    <string name="control_section">System &amp; network</string>
-    <string name="workspace_section">Apps &amp; tools</string>
+    <string name="more_tools_section">More</string>
+    <string name="web_vulkan_title">ArkWeb rendering</string>
+    <string name="web_vulkan_note">Auto uses native Vulkan on Mali GPUs to prevent Browser and WebView freezes. Takes effect on the next start.</string>
 
 </resources>
