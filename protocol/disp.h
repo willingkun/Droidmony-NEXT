@@ -2,8 +2,8 @@
 #pragma once
 typedef __UINT64_TYPE__ u64; typedef __INT64_TYPE__ i64_; typedef __UINT32_TYPE__ u32; typedef __UINT8_TYPE__ u8;
 #define MSHDISP "/dev/unix/socket/mshdisp"
-enum { D_ALLOC=1, D_FREE, D_DISPLAY, D_SHOW, D_HELLO, D_VSYNC, D_DONE, D_AUDIO, D_VIDEO, D_POWER, D_CAMERA, D_MIC, D_PLAIN };  // D_CAMERA: from then on only CMsg (cam.h)
-//  // D_POWER n: 0 HarmonyOS' screen is on, else off
+enum { D_ALLOC=1, D_FREE, D_DISPLAY, D_SHOW, D_HELLO, D_VSYNC, D_DONE, D_AUDIO, D_VIDEO, D_POWER, D_CAMERA, D_MIC, D_PLAIN, D_VSYNC_CTL };  // D_CAMERA: from then on only CMsg (cam.h)
+// D_POWER n: 0 HarmonyOS' screen is on, else off; D_VSYNC_CTL n: 1 HarmonyOS needs VSync callbacks, 0 idle
 // D_PLAIN size: memory of so many bytes for a picture that is never shown -> its file. Asked for where the phone has no /dev/dma_heap (kernels before 5.10, which had ION); it lives as long as its files.
 enum { D_MAXL=12, D_META=8192, D_META_ALIGN=65536, D_VK_DISPLAY_MARK=1000999001 };
 // 元数据偏移统一按 64 KiB 对齐，同时兼容 4 KiB / 16 KiB / 64 KiB 页内核的 mmap 对齐约束

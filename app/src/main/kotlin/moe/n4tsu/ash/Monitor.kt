@@ -25,7 +25,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
     private val known = HashMap<String, String>()
     private val trackedPids = ArrayList<Int>()
     private var scanAt = 0L; private var sysAt = 0L; private var cachedAvail = 0L; private var cachedHeat = 0f; private var cachedWatts = -1f
-    private var hintAt = 0L; private var rsPid = -1; private var compPid = -1
+    private var hintAt = 0L; private var thermAt = 0L; private var thermLvl = 0; private var rsPid = -1; private var compPid = -1
     private val ioBuf = ByteArray(512)
     private fun readHead(path: String): String = try {
         java.io.FileInputStream(path).use { input ->
@@ -78,10 +78,10 @@ class Monitor(private val c: Context, private val id: String, private val frames
     fun end() { over = true; interrupt(); try { join(300) } catch (e: InterruptedException) { }; File(run, "state").delete() }
 
     override fun run() {
-        while (!over) try { round(); sleep(1000) } catch (e: InterruptedException) { } catch (e: Exception) { android.util.Log.w("msh", "monitor", e); try { sleep(2000) } catch (x: InterruptedException) { } }
+        while (!over) try { val nap = round(); sleep(nap) } catch (e: InterruptedException) { } catch (e: Exception) { android.util.Log.w("msh", "monitor", e); try { sleep(2000) } catch (x: InterruptedException) { } }
     }
 
-    private fun round() {
+    private fun round(): Long {
         val now = SystemClock.elapsedRealtime(); val seen = overlay || now0() - File(run, "watch").lastModified() < 5000
         val pids = ArrayList<Int>(); var stage = phase; val starting = stage == Stage.INIT && !done; val names = ArrayList<String>()
         if (seen || starting) {
@@ -110,14 +110,39 @@ class Monitor(private val c: Context, private val id: String, private val frames
             if (!done && frames() > 0 && now - asked > 2500) { asked = now; Thread { if (Store.shell(c, id, "param get bootevent.boot.completed", 5).text.trim() == "true") done = true }.start() }
         }
         Main.unseen(stage.busy); took.putIfAbsent(stage, now - since); if (stage.busy) fault(); val load = if (stage.busy) load() else null; if (!over) Running.tell(c, stage, load)
-        if ((stage == Stage.READY || stage == Stage.PICTURE) && now - hintAt >= 6000) { hintAt = now; updateAdpfThreads() }
+        val sleeps = Main.asleep() != 0
+        if ((stage == Stage.READY || stage == Stage.PICTURE) && !sleeps) {
+            if (now - hintAt >= (if (rsPid > 0 && compPid > 0) 10000 else 5000)) { hintAt = now; updateAdpfThreads() }
+            if (now - thermAt >= 5000) { thermAt = now; updateThermal(seen) }
+        }
         if (seen) measure(now, pids)
-        val sleeps = Main.asleep() != 0; if (sleeps && !slept) Main.now?.keep(true); slept = sleeps
+        if (sleeps && !slept) Main.now?.keep(true); slept = sleeps
         val s = droidmony.State(stage, since, took.toMap(), last, sleeps, load); val t = s.toString()
         if (!over && t != said) { said = t; try { Store.write(File(run, "state"), t) } catch (e: IOException) { } }
         if (overlay) show(s)
+        return if (!seen && stage == Stage.READY) (if (sleeps) 4000L else 2000L) else 1000L
     }
     private fun now0() = System.currentTimeMillis()
+    /** 周期监测电池与 SoC 温度并带滞回区间通知 native/screen.cc 温和降频/降刷，抑制长时间使用过热。 */
+    private fun updateThermal(alreadyRead: Boolean) {
+        try {
+            if (!alreadyRead) {
+                val b = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                cachedHeat = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
+                chip = Meter.chip(sensors.map { (k, file) -> k to (readHead(file.path).trim().toLongOrNull() ?: 0) })
+            }
+            val next = when (thermLvl) {
+                0 -> if (cachedHeat >= 44.5f || chip >= 70f) 2 else if (cachedHeat >= 41.5f || chip >= 62f) 1 else 0
+                1 -> if (cachedHeat >= 44.5f || chip >= 70f) 2 else if (cachedHeat < 39.5f && (chip <= 0f || chip < 58f)) 0 else 1
+                else -> if (cachedHeat < 42.0f && (chip <= 0f || chip < 64f)) 1 else 2
+            }
+            if (next != thermLvl) {
+                thermLvl = next
+                Main.now?.applyThermal(next)
+            }
+        } catch (_: Exception) {
+        }
+    }
     /** 发现同 UID 容器内核心渲染线程（render_service / RSUniRenderThread / CompThread_0 / composer_host）提交给 Android ADPF 提频会话。 */
     private fun updateAdpfThreads() {
         try {

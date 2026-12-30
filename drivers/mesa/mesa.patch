@@ -166,7 +166,7 @@
  dri2_teardown_device(struct dri2_egl_display *dri2_dpy)
 --- a/src/egl/drivers/dri2/platform_ohos.c
 +++ b/src/egl/drivers/dri2/platform_ohos.c
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,363 @@
 +/*
 + * EGL on HarmonyOS, for zink on the phone's own Vulkan driver (msh).
 + * Windows go through kopper: the system's Vulkan loader brings the swapchain for its windows. Buffers of the system become EGL images as dma-bufs.
@@ -202,6 +202,7 @@
 +static struct {
 +   int32_t (*opt)(void *window, int code, ...);
 +   struct oh_handle *(*handle)(void *buffer);
++   struct oh_handle *(*nb_handle)(void *buffer);
 +   int32_t (*ref)(void *obj), (*unref)(void *obj);
 +} oh;
 +
@@ -216,15 +217,23 @@
 +      if (l) {
 +         oh.opt = dlsym(l, "OH_NativeWindow_NativeWindowHandleOpt");
 +         oh.handle = dlsym(l, "OH_NativeWindow_GetBufferHandleFromNative");
++         oh.nb_handle = dlsym(l, "OH_NativeBuffer_GetBufferHandle");
 +         oh.ref = dlsym(l, "OH_NativeWindow_NativeObjectReference");
 +         oh.unref = dlsym(l, "OH_NativeWindow_NativeObjectUnreference");
++      }
++      if (!oh.nb_handle) {
++         void *nb = dlopen("libnative_buffer.so", RTLD_NOW | RTLD_LOCAL);
++         if (!nb)
++            nb = dlopen("libsurface.z.so", RTLD_NOW | RTLD_LOCAL);
++         if (nb)
++            oh.nb_handle = dlsym(nb, "OH_NativeBuffer_GetBufferHandle");
 +      }
 +      p_atomic_set(&state, oh.opt && oh.handle && oh.ref && oh.unref ? 1 : 2);
 +   }
 +   return p_atomic_read(&state) == 1;
 +}
 +
-+/* HarmonyOS' picture formats */
++/* HarmonyOS' picture formats (aligned with protocol/disp.h and drivers/vulkan/icd.cc) */
 +static const struct {
 +   int oh;
 +   enum pipe_format pipe;
@@ -233,12 +242,13 @@
 +   {12, PIPE_FORMAT_R8G8B8A8_UNORM, DRM_FORMAT_ABGR8888},
 +   {11, PIPE_FORMAT_R8G8B8X8_UNORM, DRM_FORMAT_XBGR8888},
 +   {3, PIPE_FORMAT_B5G6R5_UNORM, DRM_FORMAT_RGB565},
-+   {35, PIPE_FORMAT_R10G10B10A2_UNORM, DRM_FORMAT_ABGR2101010},
-+   {40, PIPE_FORMAT_R16G16B16A16_FLOAT, DRM_FORMAT_ABGR16161616F},
++   {34, PIPE_FORMAT_R10G10B10A2_UNORM, DRM_FORMAT_ABGR2101010},
++   {39, PIPE_FORMAT_R16G16B16A16_FLOAT, DRM_FORMAT_ABGR16161616F},
 +   {20, PIPE_FORMAT_B8G8R8A8_UNORM, DRM_FORMAT_ARGB8888},
 +   {19, PIPE_FORMAT_B8G8R8X8_UNORM, DRM_FORMAT_XRGB8888},
 +   {24, PIPE_FORMAT_NONE, DRM_FORMAT_NV12},
 +   {25, PIPE_FORMAT_NONE, DRM_FORMAT_NV21},
++   {35, PIPE_FORMAT_NONE, DRM_FORMAT_P010},
 +   {36, PIPE_FORMAT_NONE, DRM_FORMAT_P010},
 +};
 +
@@ -326,6 +336,9 @@
 +static EGLBoolean
 +ohos_swap_interval(struct _egl_display *disp, struct _egl_surface *surf, EGLint interval)
 +{
++   if (interval < 0)
++      interval = 0;
++   surf->SwapInterval = interval;
 +   kopperSetSwapInterval(dri2_egl_surface(surf)->dri_drawable, interval);
 +   return EGL_TRUE;
 +}
@@ -365,8 +378,13 @@
 +   if (target != EGL_NATIVE_BUFFER_OHOS_ && target != EGL_NATIVE_BUFFER_ANDROID_)
 +      return dri2_create_image_khr(disp, ctx, target, buffer, attr_list);
 +
-+   struct oh_handle *h = buffer && oh_load() ? oh.handle(buffer) : NULL;
-+   if (!h || h->fd < 0) {
++   struct oh_handle *h = NULL;
++   if (buffer && oh_load()) {
++      h = oh.handle(buffer);
++      if ((!h || h->fd < 0) && oh.nb_handle)
++         h = oh.nb_handle(buffer);
++   }
++   if (!h || h->fd < 0 || h->width <= 0 || h->height <= 0 || h->stride <= 0) {
 +      _eglError(EGL_BAD_PARAMETER, "eglCreateImage: no buffer");
 +      return NULL;
 +   }
@@ -460,6 +478,8 @@
 +   disp->Extensions.EXT_buffer_age = EGL_TRUE;
 +   disp->Extensions.EXT_swap_buffers_with_damage = EGL_TRUE;
 +   disp->Extensions.KHR_image = EGL_TRUE;
++   disp->Extensions.KHR_image_base = EGL_TRUE;
++   disp->Extensions.ANDROID_image_native_buffer = EGL_TRUE;
 +   disp->Extensions.ANDROID_recordable = EGL_TRUE;
 +   disp->Extensions.ANDROID_framebuffer_target = EGL_TRUE;
 +
@@ -658,7 +678,7 @@
     };
  
     int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
-@@ -62,6 +63,36 @@
+@@ -62,6 +63,56 @@
  
     queue->msm_queue_id = req.drawctxt_id;
  
@@ -667,13 +687,33 @@
 +    * needed longer than a refresh for a picture. While this context has work,
 +    * the clock does not go below this percentage of the highest; the kernel
 +    * lifts the limit by itself a moment after the last batch.
++    * Compositor processes (render_service / composer_host) get the first
++    * percentage; regular apps get the lower second percentage to reduce heat
++    * and power draw while keeping UI animations fluid.
 +    */
-+   unsigned floor = 45;
++   bool is_comp = false;
++   if (FILE *c = fopen("/proc/self/cmdline", "re")) {
++      char cmd[128];
++      size_t n = fread(cmd, 1, sizeof(cmd) - 1, c);
++      fclose(c);
++      cmd[n] = '\0';
++      if (strstr(cmd, "render_service") || strstr(cmd, "composer_host"))
++         is_comp = true;
++   }
++   unsigned rs_floor = 35, app_floor = 18;
 +   if (FILE *f = fopen("/vendor/etc/gpu_floor", "re")) {
-+      if (fscanf(f, "%u", &floor) != 1)
-+         floor = 45;
++      unsigned a = 0, b = 0;
++      int got = fscanf(f, "%u %u", &a, &b);
++      if (got == 2) {
++         rs_floor = a;
++         app_floor = b;
++      } else if (got == 1) {
++         rs_floor = a;
++         app_floor = a > 15 ? a / 2 : a;
++      }
 +      fclose(f);
 +   }
++   unsigned floor = is_comp ? rs_floor : app_floor;
 +   if (floor >= KGSL_CONSTRAINT_PWR_PERC_MIN &&
 +       floor <= KGSL_CONSTRAINT_PWR_PERC_MAX) {
 +      struct kgsl_device_constraint_pwrlevel level = { .level = floor };
@@ -695,7 +735,7 @@
     return 0;
  }
  
-@@ -393,6 +424,9 @@
+@@ -393,6 +444,9 @@
        gpuaddr = req.gpuaddr;
     }
  
@@ -705,7 +745,7 @@
     struct tu_bo* bo = tu_device_lookup_bo(dev, id);
     assert(bo && bo->gem_handle == 0);
  
-@@ -522,6 +556,7 @@
+@@ -522,6 +576,7 @@
                   bo->shared_fd, 0);
     }
  
@@ -713,7 +753,7 @@
     if (map == MAP_FAILED)
        return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
  
-@@ -1968,8 +2003,9 @@
+@@ -1968,8 +2023,9 @@
           uint32_t value = device->queues[i][q].msm_queue_id;
           VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                         &value, sizeof(value));
@@ -1398,20 +1438,32 @@
        screen->info.have_KHR_external_memory_fd &&
        screen->info.have_EXT_external_memory_dma_buf &&
        screen->info.have_EXT_queue_family_foreign
-@@ -3892,7 +3895,11 @@
+@@ -3892,10 +3895,20 @@
        goto fail;
     }
  
 -   if (!screen->info.rb2_feats.nullDescriptor) {
+-      mesa_loge("Zink requires the nullDescriptor feature of KHR/EXT robustness2.");
+-      goto fail;
+-   }
 +   /* Metal drivers exist that ignore the stride given with a vertex buffer (attributeStride:) and read far outside of it: strides go into the pipeline */
 +   if (zink_driverid(screen) == VK_DRIVER_ID_MOLTENVK)
 +      screen->have_dynamic_state_vertex_input_binding_stride = false;
-+   /* without nullDescriptor (Metal): the context fills empty slots with ctx->null_buffer, null_view... */
-+   if (!screen->info.rb2_feats.nullDescriptor && zink_driverid(screen) != VK_DRIVER_ID_MOLTENVK) {
-       mesa_loge("Zink requires the nullDescriptor feature of KHR/EXT robustness2.");
-       goto fail;
-    }
-@@ -3984,6 +3991,9 @@
++   /* without nullDescriptor (Metal, or Mali/PanVK on OHOS): the context fills empty slots with ctx->null_buffer, null_view... */
++   if (!screen->info.rb2_feats.nullDescriptor) {
++#ifdef MSH_OHOS
++      mesa_logw("Zink: nullDescriptor missing; using dummy descriptors.");
++#else
++      if (zink_driverid(screen) != VK_DRIVER_ID_MOLTENVK) {
++         mesa_loge("Zink requires the nullDescriptor feature of KHR/EXT robustness2.");
++         goto fail;
++      }
++#endif
++   }
+ 
+    if (zink_set_driver_strings(screen)) {
+       mesa_loge("ZINK: failed to set driver strings\n");
+@@ -3984,6 +3997,9 @@
  
     check_hic_shader_read(screen);
  

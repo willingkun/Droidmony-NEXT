@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sched.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <dlfcn.h>
@@ -26,7 +27,24 @@ void*operator new(size_t n); void operator delete(void*p)noexcept;
 void*operator new(size_t n){ return calloc(1,n); } void operator delete(void*p)noexcept{ free(p); } void operator delete(void*p,size_t)noexcept{ free(p); }
 #endif
 #define EXPORT extern "C" __attribute__((visibility("default")))
-struct Lock { u32 v=0; void lock(){ for(int i=0;__atomic_exchange_n(&v,1,__ATOMIC_ACQUIRE);i++)if(i>200)sched_yield(); } bool trylock(){ return !__atomic_exchange_n(&v,1,__ATOMIC_ACQUIRE); } void unlock(){ __atomic_store_n(&v,0,__ATOMIC_RELEASE); } };
+// 3 态轻量 futex 互斥锁：短自旋后立即睡眠，消除高并发下 sched_yield 空转耗电与发热
+struct Lock {
+  u32 v=0;
+  void lock(){
+    u32 z=0;
+    if(__atomic_compare_exchange_n(&v,&z,1,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))return;
+    for(int i=0;i<64;i++){
+      z=0;
+      if(__atomic_compare_exchange_n(&v,&z,1,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))return;
+#if defined(__aarch64__)
+      asm volatile("yield");
+#endif
+    }
+    while(__atomic_exchange_n(&v,2,__ATOMIC_ACQUIRE)!=0)syscall(SYS_futex,&v,128,2,nullptr,nullptr,0);
+  }
+  bool trylock(){ u32 z=0; return __atomic_compare_exchange_n(&v,&z,1,false,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED); }
+  void unlock(){ if(__atomic_exchange_n(&v,0,__ATOMIC_RELEASE)==2)syscall(SYS_futex,&v,129,1,nullptr,nullptr,0); }
+};
 struct NB { u32 id; u64 off,size; u32 w,h,stride,fmt; u64 usage; }; // off: the inode, which names a dma-buf in every process
 struct PL { NB nb; int dst[4],crop[4]; u32 alpha,blend,flags,color; };
 struct BufferHandle { int fd,width,stride,height,size,format; u64 usage; void*virAddr; u64 phyAddr; u32 reserveFds,reserveInts; int reserve[]; };

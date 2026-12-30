@@ -45,5 +45,5 @@ class Swipe(private val density: Float) {
     fun late() = waiting && give() == Turn.GIVE
     /** A while after TAKE: three fingers that only lie there are HarmonyOS' own. True: they are to be given back; a swipe may still follow. */
     fun still(): Boolean { if (!held || way > 6 * density) return false; held = false; given = true; return true }
-    companion object { /** Three fingers of one hand land within some 60 ms; a touch that is only held feels the same this much later. */ const val PATIENCE = 90L }
+    companion object { /** Three fingers of one hand land within ~45 ms; keeping the wait short avoids tap delay on the Browser bar and Notes toolbar. */ const val PATIENCE = 55L }
 }

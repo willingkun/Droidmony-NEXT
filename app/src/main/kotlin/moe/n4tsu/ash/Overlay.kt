@@ -10,10 +10,11 @@ import droidmony.State
 /** The numbers over HarmonyOS' picture: a small plate that can be moved with a finger; a tap makes it small or large. Everything beside it goes to HarmonyOS. */
 class Overlay(c: Context, private val say: Say) : View(c) {
     private val d = resources.displayMetrics.density; private var s = State(); private var large = true
-    private val plate = Paint(1).apply { color = 0xc4141318.toInt() }; private val line = Paint(1).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d; strokeJoin = Paint.Join.ROUND; color = 0xffd0bcff.toInt() }
+    private val plate = Paint(1).apply { color = 0xd214171f.toInt() }; private val rim = Paint(1).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d; color = 0x28ffffff }
+    private val line = Paint(1).apply { style = Paint.Style.STROKE; strokeWidth = 1.8f * d; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND; color = 0xff317af7.toInt() }
     private val big = Paint(1).apply { color = -1; textSize = 20 * d; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); fontFeatureSettings = "tnum" }
-    private val small = Paint(1).apply { color = 0xffcac4d0.toInt(); textSize = 11 * d; fontFeatureSettings = "tnum" }
-    private val full = Paint(1).apply { color = 0xffd0bcff.toInt() }; private val rest = Paint(1).apply { color = 0x40d0bcff }
+    private val small = Paint(1).apply { color = 0xffc7ccd6.toInt(); textSize = 11 * d; fontFeatureSettings = "tnum" }
+    private val full = Paint(1).apply { color = 0xff317af7.toInt() }; private val rest = Paint(1).apply { color = 0x44317af7 }
     private val past = FloatArray(48); private val path = Path()
 
     /** Once a second, with everything that takes time to measure. */
@@ -29,7 +30,7 @@ class Overlay(c: Context, private val say: Say) : View(c) {
     override fun onMeasure(w: Int, h: Int) { val r = rows().size; setMeasuredDimension(((if (r == 0) 84 else if (s.stage.busy) 208 else 172) * d).toInt(), ((34 + (if (large) 26 else 0) + r * 15 + 6) * d).toInt()) }
 
     override fun onDraw(c: Canvas) {
-        c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 16 * d, 16 * d, plate); val start = s.stage.busy; val f = if (start) "${(s.part * 100).toInt()}" else "${rate.fps}"; var y = 25 * d; c.drawText(f, 12 * d, y, big); c.drawText(if (start) "%" else "FPS", 16 * d + big.measureText(f), y, small)
+        c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 16 * d, 16 * d, plate); c.drawRoundRect(.5f * d, .5f * d, width - .5f * d, height - .5f * d, 16 * d, 16 * d, rim); val start = s.stage.busy; val f = if (start) "${(s.part * 100).toInt()}" else "${rate.fps}"; var y = 25 * d; c.drawText(f, 12 * d, y, big); c.drawText(if (start) "%" else "FPS", 16 * d + big.measureText(f), y, small)
         if (large && start) { val x = 12 * d; val w = width - 24 * d; val m = y + 16 * d; val h = 3 * d; c.drawRoundRect(x, m - h, x + w, m + h, h, h, rest); c.drawRoundRect(x, m - h, x + maxOf(2 * h, w * s.part), m + h, h, h, full); y += 26 * d }
         else if (large) { val most = maxOf(60f, past.max()); val h = 20 * d; val w = width - 24 * d; path.rewind(); for (i in past.indices) { val px = 12 * d + w * i / (past.size - 1); val py = y + 6 * d + h * (1 - past[i] / most); if (i == 0) path.moveTo(px, py) else path.lineTo(px, py) }; c.drawPath(path, line); y += 26 * d }
         for (t in rows()) { y += 15 * d; c.drawText(android.text.TextUtils.ellipsize(t, android.text.TextPaint(small), width - 24 * d, android.text.TextUtils.TruncateAt.END).toString(), 12 * d, y, small) }

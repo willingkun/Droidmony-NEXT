@@ -17,11 +17,10 @@ import kotlin.math.*
  */
 class Asleep(c: Context, private val say: Say, private val wake: Runnable) : View(c) {
     private val d = resources.displayMetrics.density
-    private fun tone(id: Int) = context.getColor(id)
-    private val primary = tone(android.R.color.system_accent1_200); private val onPrimary = tone(android.R.color.system_accent1_800); private val track = tone(android.R.color.system_neutral1_800); private val filled = tone(android.R.color.system_accent1_700)
-    private val soft = tone(android.R.color.system_neutral2_200); private val quiet = tone(android.R.color.system_neutral2_400)
-    private fun ink(colour: Int, sp: Float, weight: Int) = Paint(1).apply { color = colour; textSize = sp * resources.displayMetrics.scaledDensity; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.create("google-sans-flex", Typeface.NORMAL), weight, false); fontFeatureSettings = "tnum" }
-    private val clock = ink(primary, 104f, 700); private val day = ink(soft, 20f, 500); private val said = ink(quiet, 14f, 500); private val hint = ink(soft, 16f, 500)
+    private val primary = 0xff317af7.toInt(); private val onPrimary = Color.WHITE; private val track = 0xff1c1c1e.toInt(); private val filled = 0xff122645.toInt()
+    private val soft = 0xffe5e7eb.toInt(); private val quiet = 0xff8e8e93.toInt()
+    private fun ink(colour: Int, sp: Float, weight: Int) = Paint(1).apply { color = colour; textSize = sp * resources.displayMetrics.scaledDensity; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, weight, false); fontFeatureSettings = "tnum" }
+    private val clock = ink(Color.WHITE, 104f, 600); private val day = ink(soft, 20f, 500); private val said = ink(quiet, 14f, 500); private val hint = ink(soft, 16f, 500)
     private val fill = Paint(1); private val mark = Paint(1).apply { style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path(); private val bar = RectF(); private var name = ""; private var zone = TimeZone.getDefault()
 

@@ -19,21 +19,33 @@ static bool may_kill(i64 p){ if(p>0)return ours(p); if(p==-1)return false; i64 g
 static bool dotdot(const char*p){ for(;*p;p++)if(p[0]=='/'&&((p[1]=='.'&&((p[2]=='.'&&(p[3]=='/'||!p[3]))||p[2]=='/'||!p[2]))||p[1]=='/'))return true; return false; }
 // ---- mounts ---- HarmonyOS gives every app a file tree of its own: a new root with about 130 bind mounts. An app of Android may not mount, so each process has a table
 // of them: a path belongs to the latest mount above it, everything else lies in the new root. Children inherit the table (ordinary memory), a new program gets it as a file.
-struct Mnt{ u32 t,s; u16 tl,sl; }; struct Ns{ u32 n,used; u32 rl; char r[256]; Mnt m[512]; char x[88<<10]; }; static Ns*ns;
+// 按路径首字符建立倒序链索引（head[c] 存 idx+1），把每次系统调用的 O(130) 线性扫描压到平均 2-6 次，显著提速应用启动与资源加载
+struct Mnt{ u32 t,s; u16 tl,sl; u16 prev; }; struct Ns{ u32 n,used; u32 rl; char r[256]; u16 head[256]; Mnt m[512]; char x[88<<10]; }; static Ns*ns;
 static bool under(const char*g,const char*t,int l){ return !memcmp(g,t,l)&&(!g[l]||g[l]=='/'); }
-static int ns_path(const char*g,char*o,int cap){ int gl=strlen(g); char c1=gl>1?g[1]:0; for(int i=(int)ns->n-1;i>=0;i--){ Mnt&m=ns->m[i]; if(gl<m.tl)continue; const char*mt=ns->x+m.t; if(m.tl>1&&mt[1]!=c1)continue; if(!under(g,mt,m.tl))continue; if(m.sl+gl-m.tl+2>cap)return -ENAMETOOLONG; memcpy(o,ns->x+m.s,m.sl); memcpy(o+m.sl,g+m.tl,gl-m.tl+1); if(!o[0]){ o[0]='/'; o[1]=0; } return 0; }
+static inline u8 mnt_key(const char*t,int tl){ return (u8)(tl>1?t[1]:0); }
+static void ns_reindex(){ memset(ns->head,0,sizeof ns->head); for(u32 i=0;i<ns->n;i++){ Mnt&m=ns->m[i]; u8 k=mnt_key(ns->x+m.t,m.tl); m.prev=ns->head[k]; ns->head[k]=(u16)(i+1); } }
+static int ns_path(const char*g,char*o,int cap){ int gl=strlen(g); u8 c1=(u8)(gl>1?g[1]:0);
+  auto scan=[&](u16 idx)->int{
+    while(idx){ Mnt&m=ns->m[idx-1]; idx=m.prev; if(gl<m.tl)continue; const char*mt=ns->x+m.t; if(!under(g,mt,m.tl))continue; if(m.sl+gl-m.tl+2>cap)return -ENAMETOOLONG; memcpy(o,ns->x+m.s,m.sl); memcpy(o+m.sl,g+m.tl,gl-m.tl+1); if(!o[0]){ o[0]='/'; o[1]=0; } return 1; }
+    return 0;
+  };
+  if(c1){ int r=scan(ns->head[c1]); if(r<0)return r; if(r>0)return 0; }
+  if(ns->head[0]){ int r=scan(ns->head[0]); if(r<0)return r; if(r>0)return 0; }
   if((int)ns->rl+gl+1>cap)return -ENAMETOOLONG; memcpy(o,ns->r,ns->rl); memcpy(o+ns->rl,g,gl+1); return 0; }
 static i64 ns_cov(const char*p,i64 n,char*b){ char q[600],c[600]; if(!ns_path(p,q,600)&&eq(p,q)){ memcpy(b,p,n); return n; } int best=-1; i64 bn=-1; for(int i=ns->n-1;i>=0;i--){ Mnt&m=ns->m[i]; if(m.sl>n||m.sl<=best||!under(p,ns->x+m.s,m.sl))continue; i64 k=m.tl+n-m.sl; if(k>500||k>n+40)continue; memcpy(c,ns->x+m.t,m.tl); memcpy(c+m.tl,p+m.sl,n-m.sl+1); if(ns_path(c,q,600)||!eq(q,p))continue; best=m.sl; memcpy(b,c,k); bn=k; } return bn; }
 static i64 ns_back(char*b,i64 n){ char p[512],o[512]; if(n<=0||n>500)return n; memcpy(p,b,n); p[n]=0; i64 r=ns_cov(p,n,b); if(r>=0)return r; if(arena_have())for(u32 k=0;g_name(&A->gm,p,k,o,500);){ i64 ol=strlen(o); if(ol<=n+40&&(r=ns_cov(o,ol,b))>=0)return r; }
   if(ns->rl&&n>=(i64)ns->rl&&under(p,ns->r,ns->rl)){ i64 bn=n-ns->rl; if(!bn){ b[0]='/'; return 1; } memcpy(b,p+ns->rl,bn); return bn; } return n; }
 static Ns*ns_make(){ if(!ns){ i64 m=sc(N_mmap,0,sizeof(Ns),3,0x22,-1,0); if(m<0)return 0; ns=(Ns*)m; } return ns; }
-static bool ns_add(const char*t,const char*sr){ if(!ns_make())return false; int tl=strlen(t),sl=strlen(sr); if(ns->n==512||ns->used+tl+sl+2>sizeof ns->x)return false; Mnt&m=ns->m[ns->n]; m.t=ns->used; m.tl=tl; memcpy(ns->x+m.t,t,tl+1); m.s=m.t+tl+1; m.sl=sl; memcpy(ns->x+m.s,sr,sl+1); ns->used+=tl+sl+2; ns->n++; return true; }
+static bool ns_add(const char*t,const char*sr){ if(!ns_make())return false; int tl=strlen(t),sl=strlen(sr); if(ns->n==512||ns->used+tl+sl+2>sizeof ns->x)return false; Mnt&m=ns->m[ns->n]; m.t=ns->used; m.tl=tl; memcpy(ns->x+m.t,t,tl+1); m.s=m.t+tl+1; m.sl=sl; memcpy(ns->x+m.s,sr,sl+1); u8 k=mnt_key(t,tl); m.prev=ns->head[k]; ns->head[k]=(u16)(ns->n+1); ns->used+=tl+sl+2; ns->n++; return true; }
 static char*ns_file(char*b,u32 pid){ memcpy(b,root,rootlen); memcpy(b+rootlen,"/../run/ns.",11); *num(b+rootlen+11,pid)=0; return b; }
 bool ns_save(u32 pid){ if(!ns)return false; char b[320]; i64 f=sc(N_openat,-100,(u64)ns_file(b,pid),01101|02000000,0600); if(f<0)return false; bool ok=sc(N_write,f,(u64)ns,sizeof(Ns)-sizeof ns->x+ns->used)>0; sc(N_close,f); return ok; }
 void ns_load(u32 pid){ char b[320]; i64 f=sc(N_openat,-100,(u64)ns_file(b,pid),02000000); if(f<0)return; if(ns_make())sc(N_read,f,(u64)ns,sizeof(Ns)); sc(N_close,f); sc(N_unlinkat,-100,(u64)b,0); }
 static bool have_gm(){ return arena_have()&&A->gm.n; }
 static int tr(const char*g,Path&o,bool wr=false){ o.p=g; if(!g||g[0]!='/')return 0; char n[520]; if(dotdot(g)){ int k=0; const char*s=g; while(*s){ while(*s=='/')s++; const char*e=s; while(*e&&*e!='/')e++; int l=e-s; if(l==2&&s[0]=='.'&&s[1]=='.'){ while(k&&n[--k]!='/'); } else if(l&&!(l==1&&*s=='.')){ if(k+l+2>=520)return -ENAMETOOLONG; n[k++]='/'; memcpy(n+k,s,l); k+=l; } s=e; } if(!k)n[k++]='/'; n[k]=0; g=n; }
-  while(g[0]=='/'&&g[1]=='/')g++; char nb[560]; if(ns&&!((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))){ if(int e=ns_path(g,nb,560))return e; g=nb; }
+  while(g[0]=='/'&&g[1]=='/')g++;
+  // 全局共享持久化 Mesa 着色器磁盘缓存：跨所有沙箱应用共享 /data/cache/msh_shaders，避免每次打开应用重复编译着色器导致卡顿与发热
+  if(g[1]=='d'&&pre(g,"/dev/msh_shaders")&&(!g[16]||g[16]=='/')){ int sl=strlen(g+16); if(rootlen+23+sl+1>560)return -ENAMETOOLONG; memcpy(o.b,root,rootlen); memcpy(o.b+rootlen,"/data/cache/msh_shaders",23); memcpy(o.b+rootlen+23,g+16,sl+1); o.p=o.b; return 0; }
+  char nb[560]; if(ns&&!((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))){ if(int e=ns_path(g,nb,560))return e; g=nb; }
   char gb[560]; if(have_gm()&&g_map(&A->gm,g,gb,560))g=gb;
   bool real=false; if(pre(g,"/proc")&&(!g[5]||g[5]=='/'))real=true; else if(pre(g,"/dev/")){ for(int i=0;realdev[i];i++)if(eq(g+5,realdev[i]))real=true; if(pre(g+5,"pts")&&(!g[8]||g[8]=='/'))real=true; } else if(pre(g,"/sys/devices/system/cpu"))real=true; else if((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))real=true; // an answer of the kernel given back to it
   if(real&&g[1]=='p'&&g[5]=='/'){
@@ -54,8 +66,8 @@ static i64 g_mount(const char*src,const char*dst,const char*type,u64 fl,const ch
   else for(int i=0;view[i]&&ok;i++){ int l=strlen(d); if(l>400)break; memcpy(w,d,l); memcpy(w+l,view[i],strlen(view[i])+1); Path p; if(tr(w,p)){ ok=false; break; } sc(N_mkdirat,-100,(u64)p.p,0771); if(i!=0&&i!=2)ok=g_add(&A->gm,w,s); } __atomic_store_n(&A->gm_l,0,__ATOMIC_RELEASE); if(!ok)say("msh: no room for the mount %s\n",d); return ok?0:-ENOMEM; }
 static i64 mount(const char*src,const char*dst,const char*type,u64 fl){ if(!arena_have()||mypid()==A->init_pid)return 0; bool share=type&&eq(type,"sharefs"); if((!(fl&0x1000)&&!share)||fl&0x20)return 0; // init's own mounts are made: the whole system lies in one folder
   char s[512],d[512],q[600]; if(!clean(src,s)||!clean(dst,d))return 0; Path a,b; if(tr(s,a)||tr(d,b))return -ENOENT; if(sc(N_faccessat,-100,(u64)a.p,0)||sc(N_faccessat,-100,(u64)b.p,0))return -ENOENT; if(!ns&&eq(s,d))return 0; if(ns){ if(int e=ns_path(s,q,600))return e; char w[600]; if(!ns_path(d,w,600)&&eq(w,q))return 0; } else memcpy(q,s,strlen(s)+1); return ns_add(d,q)?0:-ENOMEM; }
-static i64 umount(const char*dst){ char d[512]; if(!ns||!clean(dst,d))return 0; for(int i=ns->n-1;i>=0;i--)if(eq(ns->x+ns->m[i].t,d)){ for(u32 k=i;k+1<ns->n;k++){ ns->m[k]=ns->m[k+1]; asm volatile(""); } ns->n--; break; } return 0; }
-static i64 pivot(const char*nr){ char d[256],q[600]; if(!arena_have()||mypid()==A->init_pid||!nr||strlen(nr)>200||!clean(nr,d)||!ns_make())return 0; if(eq(d,"/"))return 0; if(int e=ns_path(d,q,600))return e; int l=strlen(d); if(strlen(q)>250)return -ENAMETOOLONG; u32 k=0; for(u32 i=0;i<ns->n;i++){ Mnt m=ns->m[i]; if(m.tl<=l||!under(ns->x+m.t,d,l))continue; m.t+=l; m.tl-=l; ns->m[k++]=m; } ns->n=k; ns->rl=strlen(q); memcpy(ns->r,q,ns->rl+1); return 0; }
+static i64 umount(const char*dst){ char d[512]; if(!ns||!clean(dst,d))return 0; for(int i=ns->n-1;i>=0;i--)if(eq(ns->x+ns->m[i].t,d)){ for(u32 k=i;k+1<ns->n;k++){ ns->m[k]=ns->m[k+1]; asm volatile(""); } ns->n--; ns_reindex(); break; } return 0; }
+static i64 pivot(const char*nr){ char d[256],q[600]; if(!arena_have()||mypid()==A->init_pid||!nr||strlen(nr)>200||!clean(nr,d)||!ns_make())return 0; if(eq(d,"/"))return 0; if(int e=ns_path(d,q,600))return e; int l=strlen(d); if(strlen(q)>250)return -ENAMETOOLONG; u32 k=0; for(u32 i=0;i<ns->n;i++){ Mnt m=ns->m[i]; if(m.tl<=l||!under(ns->x+m.t,d,l))continue; m.t+=l; m.tl-=l; ns->m[k++]=m; } ns->n=k; ns_reindex(); ns->rl=strlen(q); memcpy(ns->r,q,ns->rl+1); return 0; }
 static const char*name(long n){ switch(n){
 #define C(n,s) case n:return s;
 C(17,"getcwd")C(29,"ioctl")C(34,"mkdirat")C(35,"unlinkat")C(36,"symlinkat")C(38,"renameat")C(40,"mount")C(43,"statfs")C(48,"faccessat")C(49,"chdir")C(53,"fchmodat")C(54,"fchownat")C(56,"openat")C(78,"readlinkat")C(79,"newfstatat")C(80,"fstat")C(134,"sigaction")C(135,"sigprocmask")C(167,"prctl")C(174,"getuid")C(200,"bind")C(203,"connect")C(221,"execve")C(222,"mmap")C(291,"statx")C(439,"faccessat2") } return "call"; }
