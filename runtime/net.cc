@@ -62,7 +62,7 @@ static void listen_on(int proto,u32 id){ if(proto==16)return; for(auto&l:A->net.
 static void tell_all(int proto,const void*b,u32 n){ static int s=-1; if(s<0)s=(int)sc(198,1,2|02000000|04000,0); if(s<0)return; for(auto&l:A->net.l){ u64 v=__atomic_load_n(&l,__ATOMIC_ACQUIRE); if((int)(v>>32)!=proto+1)continue; Un u; mkname(u,proto,(u32)v); if(sc(206,s,(u64)b,n,0x40,(u64)&u,NAME)==-111)__atomic_compare_exchange_n(&l,&v,0ul,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); } }
 // ---- messages ----
 struct Msg{ alignas(8) u8 b[3000]; u32 n=0,at=0; void begin(u16 type,u16 fl,const Nlh&q){ at=n; Nlh h={0,type,fl,q.seq,q.pid}; memcpy(b+n,&h,16); n+=16; } void raw(const void*p,u32 l){ memcpy(b+n,p,l); n+=l; while(n&3)b[n++]=0; } void attr(u16 t,const void*p,u32 l){ u16 h[2]={(u16)(l+4),t}; memcpy(b+n,h,4); n+=4; raw(p,l); } void a32(u16 t,u32 v){ attr(t,&v,4); } void end(){ u32 l=n-at; memcpy(b+at,&l,4); } };
-static void link(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ bool lo=i==LO,up=lo||has(A->net.up,i),on=up&&carrier(i,c); struct{ u8 f,p; u16 type; int i; u32 flags,change; } h={0,0,(u16)(lo?772:1),i,lo?0x10049u:!up?0x1002u:on?0x11043u:0x1003u,~0u}; Mac a=mac(i); u8 o=lo?0:on?6:2,k=on; m.begin(16,fl,q); m.raw(&h,16); m.attr(3,IF[i],strlen(IF[i])+1); m.a32(4,lo?65536:c.mtu); m.attr(1,a.b,6); m.attr(16,&o,1); m.attr(33,&k,1); m.end(); }
+static void link(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ bool lo=i==LO,on_c=carrier(i,c),up=lo||has(A->net.up,i)||(on_c&&(i==ETH||i==RMNET)),on=up&&on_c; struct{ u8 f,p; u16 type; int i; u32 flags,change; } h={0,0,(u16)(lo?772:1),i,lo?0x10049u:!up?0x1002u:on?0x11043u:0x1003u,~0u}; Mac a=mac(i); u8 o=lo?0:on?6:2,k=on; m.begin(16,fl,q); m.raw(&h,16); m.attr(3,IF[i],strlen(IF[i])+1); m.a32(4,lo?65536:c.mtu); m.attr(1,a.b,6); m.attr(16,&o,1); m.attr(33,&k,1); m.end(); }
 static void addr(Msg&m,const Nlh&q,u16 type,u16 fl,int i,const Cfg&c){ bool lo=i==LO; u8 h[8]={2,(u8)(lo?8:c.prefix),0x80,(u8)(lo?254:0),(u8)i,0,0,0}; m.begin(type,fl,q); m.raw(h,8); u32 a=lo?0x0100007f:c.ip; m.a32(1,a); m.a32(2,a); if(!lo)m.a32(4,a|~mask(c.prefix)); m.attr(3,IF[i],strlen(IF[i])+1); m.end(); }
 static void addr6(Msg&m,const Nlh&q,u16 type,u16 fl,int i,const Cfg&c){ u8 h[8]={10,(u8)(i==LO?128:c.p6),0,(u8)(i==LO?254:0),(u8)i,0,0,0}; u8 lo6[16]={0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}; m.begin(type,fl,q); m.raw(h,8); m.attr(1,i==LO?lo6:c.ip6,16); m.attr(3,IF[i],strlen(IF[i])+1); m.end(); }
 static void route(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ u8 h[12]={2,0,0,0,254,3,0,1}; m.begin(24,fl,q); m.raw(h,12); m.a32(15,254); m.a32(5,c.gw); m.a32(4,i); m.a32(7,c.ip); m.end(); }
@@ -95,10 +95,12 @@ void net_changed(){
   mix(&c.ip,4); mix(&c.prefix,4); mix(&c.gw,4); mix(&c.kind,4); mix(&c.has6,1); mix(c.ip6,16); mix(c.gw6,16); mix(&c.p6,4);
   u32 mask_now=0; for(int i=ETH;i<=RMNET;i++)if(carrier(i,c))mask_now|=1u<<i;
   int act=c.kind==2?WLAN:c.kind==3?RMNET:c.kind==1?ETH:0;
+  // 确保活跃移动数据/有线网卡的 up 与 addr 位已置位，避免 getifaddrs/SIOCGIFFLAGS 读到 0x1002（无 UP/RUNNING）
+  if(act==RMNET||act==ETH){ turn(A->net.up,act,true); if(c.ip)turn(A->net.addr,act,true); }
   if(last_mask!=mask_now){
     u32 diff=last_mask==~0u?0xeu:(last_mask^mask_now);
     last_mask=mask_now;
-    for(int i=ETH;i<=RMNET;i++)if((diff>>i&1)&&has(A->net.up,i))tell_link(i);
+    for(int i=ETH;i<=RMNET;i++)if((diff>>i&1)&&(has(A->net.up,i)||i==act))tell_link(i);
   }
   if(last_sig!=sig){
     if(last_act&&last_act!=act&&has(A->net.addr,last_act))tell_addr_route(last_act,false,c);
@@ -136,12 +138,22 @@ static i64 asked(u64 fd,int proto,const u8*b,u64 n){ if(proto>=IP){ packet(proto
 bool net_send(u64*x,i64&r){ int p=which(x[0]); if(p<0)return false; r=asked(x[0],p,(const u8*)x[1],x[2]); return true; }
 bool net_sendmsg(u64*x,i64&r){ int p=which(x[0]); if(p<0)return false; u64*h=(u64*)x[1]; u64(*v)[2]=(u64(*)[2])h[2]; alignas(8) u8 b[4096]; u64 n=0; for(u64 i=0;i<h[3];i++){ if(n+v[i][1]>sizeof b){ r=-90; return true; } memcpy(b+n,(void*)v[i][0],v[i][1]); n+=v[i][1]; } r=asked(x[0],p,b,n); return true; }
 bool net_bind(u64*x,bool conn,i64&r){ u32 id; if(!x[1])return false; u16 fam=*(u16*)x[1]; if(fam==2&&*(u16*)(x[1]+2)==(conn?0x4300:0x4400)){ r=conn?-101:0; return true; } if(fam!=16&&fam!=17)return false; int p=which(x[0],&id); if(p<0)return false; if(p>=IP){ if(p<=ARP)listen_on(p,id); r=0; return true; } if(!conn&&x[2]>=12&&((u32*)x[1])[2])listen_on(p,id); r=0; return true; }
-bool net_opt(u64*x,i64&r){ if(x[1]==1&&(x[2]==36||x[2]==25)){ r=0; return true; } if(x[1]==1&&x[2]==26&&which(x[0])>=IP){ r=0; return true; } if(x[1]!=270)return false; u32 id; int p=which(x[0],&id); if(p<0)return false; if(x[2]==1)listen_on(p,id); r=0; return true; } // marks and "use this cable" are how HarmonyOS picks a network: there is one
+bool net_opt(u64*x,i64&r){ if(x[1]==1&&(x[2]==36||x[2]==25||x[2]==62)){ r=0; return true; } if(x[1]==0&&x[2]==50){ r=0; return true; } if(x[1]==41&&x[2]==76){ r=0; return true; } if(x[1]==1&&x[2]==26&&which(x[0])>=IP){ r=0; return true; } if(x[1]!=270)return false; u32 id; int p=which(x[0],&id); if(p<0)return false; if(x[2]==1)listen_on(p,id); r=0; return true; } // 吞掉 SO_MARK/SO_BINDTODEVICE/SO_BINDTOIFINDEX/IP_UNICAST_IF/IPV6_UNICAST_IF，避免虚拟网卡索引传给宿主报错 EINVAL/ENODEV
 void net_name(u64 a,u32*l,bool self){ if(!used||!a||!l)return; int p=ours((void*)a,*l); if(p<0||p>=IP)return; u32 o[3]={16,self?mypid():0,0}; memcpy((void*)a,o,12); *l=12; } // the sender is the kernel
 // ---- ioctls ----
-bool net_ioctl(u32 cmd,u64 arg,i64&r){ if(((cmd<0x8910||cmd>0x8946)&&cmd!=0x89f0)||!arg||!arena_have())return false; char*n=(char*)arg; u32*v=(u32*)(arg+16); if(cmd==0x8910&&*v>=2&&*v<=LAST){ const char*k=IF[*v]; memcpy(n,k,strlen(k)+1); r=0; return true; } if(cmd==0x8912)return false; int i=byname(n); if(i<ETH)return false; Cfg c=cfg(); r=0; Mac a=mac(i);
+bool net_ioctl(u32 cmd,u64 arg,i64&r){ if(((cmd<0x8910||cmd>0x8946)&&cmd!=0x89f0)||!arg||!arena_have())return false; char*n=(char*)arg; u32*v=(u32*)(arg+16); if(cmd==0x8910&&*v>=2&&*v<=LAST){ const char*k=IF[*v]; memcpy(n,k,strlen(k)+1); r=0; return true; }
+  if(cmd==0x8912){ // SIOCGIFCONF：返回 lo 与当前活跃/有地址的虚拟网卡 IPv4 列表，避免透传宿主拿到空列表或无关接口
+    struct Ifc{ i32 len; i32 pad; u8* buf; }*c0=(Ifc*)arg; Cfg c=cfg();
+    int cap=c0->buf&&c0->len>0?c0->len/40:4; if(cap>4)cap=4;
+    int cnt=0;
+    auto push=[&](int idx,u32 ip){ if(c0->buf&&cnt<cap){ u8*q=c0->buf+cnt*40; memset(q,0,40); memcpy(q,IF[idx],strlen(IF[idx])); *(u16*)(q+16)=2; memcpy(q+20,&ip,4); } cnt++; };
+    push(LO,0x0100007f);
+    if(c.ip)for(int i=ETH;i<=RMNET;i++)if(has(A->net.addr,i)||carrier(i,c))push(i,c.ip);
+    c0->len=cnt*40; r=0; return true;
+  }
+  int i=byname(n); if(i<ETH)return false; Cfg c=cfg(); r=0; Mac a=mac(i);
   auto in=[&](u32 a){ if(!has(A->net.addr,i)){ r=-99; return; } v[0]=2; v[1]=a; v[2]=v[3]=0; };
-  switch(cmd){ case 0x8913: *(u16*)v=!has(A->net.up,i)?0x1002:carrier(i,c)?0x1043:0x1003; break; case 0x8914: link_up(i,*(u16*)v&1); break; case 0x8915: in(c.ip); break; case 0x8916: addr_set(i,v[1]!=0); break; case 0x8919: in(c.ip|~mask(c.prefix)); break; case 0x891b: in(mask(c.prefix)); break; case 0x8921: *v=(int)c.mtu; break; case 0x8927: *(u16*)v=1; memcpy((u8*)v+2,a.b,6); break; case 0x8933: *v=i; break;
+  switch(cmd){ case 0x8913:{ bool on_c=carrier(i,c),up=has(A->net.up,i)||(on_c&&(i==ETH||i==RMNET)); *(u16*)v=!up?0x1002:on_c?0x1043:0x1003; break; } case 0x8914: link_up(i,*(u16*)v&1); break; case 0x8915: in(c.ip); break; case 0x8916: addr_set(i,v[1]!=0); break; case 0x8919: in(c.ip|~mask(c.prefix)); break; case 0x891b: in(mask(c.prefix)); break; case 0x8921: *v=(int)c.mtu; break; case 0x8927: *(u16*)v=1; memcpy((u8*)v+2,a.b,6); break; case 0x8933: *v=i; break;
     case 0x89f0: if(i==ETH)return false; if(turn(A->net.link,i,*v!=0))tell_link(i); break; // our own: the login part has or lost the network
     case 0x8946:{ u32*e=*(u32**)v; if(e&&*e==10)e[1]=carrier(i,c); else r=-95; break; } case 0x891a: case 0x891c: case 0x8922: case 0x8924: break; default: return false; } return true; }
 // ---- 容器内真实 TCP LISTEN 监听表，供 /proc/net/tcp 与 /proc/net/tcp6 读取（Android SELinux 禁止普通应用读真实 /proc/net/tcp*）----
@@ -196,4 +208,116 @@ i64 net_proc_tcp(bool v6){
     put_str(b,n,sizeof b," 1 0000000000000000 100 0 0 10 0\n");
   }
   return dev_text(b,n);
+}
+static inline void put_hex_byte(char*b,int&n,int cap,u8 v){ static const char H[]="0123456789abcdef"; if(n+2<cap){ b[n++]=H[v>>4]; b[n++]=H[v&15]; } }
+static inline void put_ipv4_dec(char*b,int&n,int cap,u32 v){ for(int k=0;k<4;k++){ if(k&&n<cap-1)b[n++]='.'; put_dec(b,n,cap,(v>>(k*8))&255); } }
+static inline int active_if(const Cfg&c){ return c.kind==2?WLAN:c.kind==3?RMNET:c.kind==1?ETH:0; }
+// 读取 /dev/msh/traffic 统计：idx 2=eth0, 3=wlan0, 4=rmnet0
+static void read_traffic(u64 s[5][4]){
+  memset(s,0,5*4*sizeof(u64));
+  char p[400]; memcpy(p,root,rootlen); memcpy(p+rootlen,"/dev/msh/traffic",17);
+  i64 f=sc(N_openat,-100,(u64)p,02000000); if(f<0)return;
+  char b[600]; i64 len=sc(N_read,f,(u64)b,sizeof b-1); sc(N_close,f); if(len<=0)return; b[len]=0;
+  for(char*l=b;*l;){
+    u64 v[5]={}; int k=0; bool in=false;
+    for(;*l&&*l!='\n';l++){ if(*l>='0'&&*l<='9'){ v[k]=v[k]*10+(u64)(*l-'0'); in=true; } else if(in){ if(++k>=5)break; in=false; } }
+    if(*l=='\n')l++;
+    if(v[0]>=2&&v[0]<=4)for(int j=0;j<4;j++)s[v[0]][j]=v[j+1];
+  }
+}
+static i64 net_proc_dev(){
+  u64 s[5][4]; read_traffic(s);
+  char b[2048]; int n=0;
+  put_str(b,n,sizeof b,"Inter-|   Receive                                                |  Transmit\n");
+  put_str(b,n,sizeof b," face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n");
+  for(int i=1;i<=LAST;i++){
+    int l=strlen(IF[i]); for(int k=0;k<6-l&&n<(int)sizeof b-1;k++)b[n++]=' ';
+    put_str(b,n,sizeof b,IF[i]); put_str(b,n,sizeof b,": ");
+    u64 rp=s[i][0],rb=s[i][1],tp=s[i][2],tb=s[i][3];
+    put_dec(b,n,sizeof b,(u32)rb); b[n++]=' '; put_dec(b,n,sizeof b,(u32)rp);
+    put_str(b,n,sizeof b,"    0    0    0     0          0         0 ");
+    put_dec(b,n,sizeof b,(u32)tb); b[n++]=' '; put_dec(b,n,sizeof b,(u32)tp);
+    put_str(b,n,sizeof b,"    0    0    0     0       0          0\n");
+  }
+  return dev_text(b,n);
+}
+static i64 net_proc_route(){
+  Cfg c=cfg(); int act=active_if(c);
+  char b[1024]; int n=0;
+  put_str(b,n,sizeof b,"Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT                                                       \n");
+  if(act&&c.ip){
+    put_str(b,n,sizeof b,IF[act]); put_str(b,n,sizeof b,"\t00000000\t");
+    put_hex_u32(b,n,sizeof b,c.gw,8);
+    put_str(b,n,sizeof b,"\t0003\t0\t0\t0\t00000000\t");
+    put_dec(b,n,sizeof b,c.mtu); put_str(b,n,sizeof b,"\t0\t0\n");
+    u32 netmask=mask(c.prefix),subnet=c.ip&netmask;
+    put_str(b,n,sizeof b,IF[act]); b[n++]='\t';
+    put_hex_u32(b,n,sizeof b,subnet,8);
+    put_str(b,n,sizeof b,"\t00000000\t0001\t0\t0\t0\t");
+    put_hex_u32(b,n,sizeof b,netmask,8); b[n++]='\t';
+    put_dec(b,n,sizeof b,c.mtu); put_str(b,n,sizeof b,"\t0\t0\n");
+  }
+  return dev_text(b,n);
+}
+static i64 net_proc_if_inet6(){
+  Cfg c=cfg(); int act=active_if(c);
+  char b[512]; int n=0;
+  put_str(b,n,sizeof b,"00000000000000000000000000000001 01 80 10 80       lo\n");
+  if(act&&c.has6){
+    for(int k=0;k<16;k++)put_hex_byte(b,n,sizeof b,c.ip6[k]);
+    b[n++]=' '; put_hex_byte(b,n,sizeof b,(u8)act);
+    b[n++]=' '; put_hex_byte(b,n,sizeof b,(u8)(c.p6>128?64:c.p6));
+    put_str(b,n,sizeof b," 00 80   "); put_str(b,n,sizeof b,IF[act]); b[n++]='\n';
+  }
+  return dev_text(b,n);
+}
+static i64 net_proc_ipv6_route(){
+  Cfg c=cfg(); int act=active_if(c);
+  char b[768]; int n=0;
+  put_str(b,n,sizeof b,"00000000000000000000000000000001 80 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00200200       lo\n");
+  if(act&&c.has6&&has_gw6(c)){
+    put_str(b,n,sizeof b,"00000000000000000000000000000000 00 00000000000000000000000000000000 00 ");
+    for(int k=0;k<16;k++)put_hex_byte(b,n,sizeof b,c.gw6[k]);
+    put_str(b,n,sizeof b," 00000400 00000001 00000000 00000003   "); put_str(b,n,sizeof b,IF[act]); b[n++]='\n';
+  }
+  return dev_text(b,n);
+}
+static i64 net_proc_udp(bool v6){
+  const char*h=v6?"  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n"
+                 :"   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n";
+  return dev_text(h,strlen(h));
+}
+static i64 net_proc_arp(){
+  Cfg c=cfg(); int act=active_if(c);
+  char b[512]; int n=0;
+  put_str(b,n,sizeof b,"IP address       HW type     Flags       HW address            Mask     Device\n");
+  if(act&&c.gw){
+    put_ipv4_dec(b,n,sizeof b,c.gw);
+    put_str(b,n,sizeof b," 0x1         0x2         02:6d:73:68:00:fe     *        ");
+    put_str(b,n,sizeof b,IF[act]); b[n++]='\n';
+  }
+  return dev_text(b,n);
+}
+static i64 net_proc_wireless(){
+  Cfg c=cfg();
+  char b[512]; int n=0;
+  put_str(b,n,sizeof b,"Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE\n");
+  put_str(b,n,sizeof b," face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22\n");
+  if(c.kind==2)put_str(b,n,sizeof b," wlan0: 0000   70.  -50.  -95.        0      0      0      0      0        0\n");
+  return dev_text(b,n);
+}
+// 虚拟化 /proc/net/* 与 /proc/self/net/*，避免 Android SELinux 返回 Permission denied 导致网络库误判无网
+i64 net_proc_open(const char*name,bool&matched){
+  matched=true;
+  if(eq(name,"tcp"))return net_proc_tcp(false);
+  if(eq(name,"tcp6"))return net_proc_tcp(true);
+  if(eq(name,"dev"))return net_proc_dev();
+  if(eq(name,"route"))return net_proc_route();
+  if(eq(name,"if_inet6"))return net_proc_if_inet6();
+  if(eq(name,"ipv6_route"))return net_proc_ipv6_route();
+  if(eq(name,"udp"))return net_proc_udp(false);
+  if(eq(name,"udp6"))return net_proc_udp(true);
+  if(eq(name,"arp"))return net_proc_arp();
+  if(eq(name,"wireless"))return net_proc_wireless();
+  matched=false; return -ENOENT;
 }

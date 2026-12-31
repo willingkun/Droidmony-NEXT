@@ -2,8 +2,8 @@ package moe.n4tsu.ash;
 import android.content.*; import android.content.pm.PackageManager; import android.net.*; import android.net.wifi.*; import android.telephony.*; import java.io.*; import java.net.*; import java.util.*;
 /** What Android knows about the connection, for HarmonyOS: run/net (addresses and kind of connection, read by runtime/net.cc), /dev/msh/net_ext (IPv6/DNS2/MTU/带宽/飞行模式), /dev/msh/wifi (+ wifi_scan) and /dev/msh/sim. */
 class Net {
-  final File run, out; final Context c; final ConnectivityManager cm; final ConnectivityManager.NetworkCallback cb;
-  volatile android.net.Network activeNet; volatile LinkProperties lp; volatile NetworkCapabilities nc;
+  final File run, out; final Context c; final ConnectivityManager cm; final ConnectivityManager.NetworkCallback cb, wifiCb;
+  volatile android.net.Network activeNet; volatile LinkProperties lp; volatile NetworkCapabilities nc, wifiNc;
   String wifi = ""; final boolean pc; volatile droidmony.Settings conf;
   Net(Context c, File run, File out, boolean pc, droidmony.Settings conf) {
     this.pc = pc; this.conf = conf; this.c = c; this.run = run; this.out = out; out.mkdirs();
@@ -15,11 +15,15 @@ class Net {
       save();
     } catch (Exception e) { android.util.Log.w("msh", "network", e); }
     cb = Build() ? new CB(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) : new CB(0);
+    // 兼容上游 PR #278：VPN 启用时默认网络可能带 VpnTransportInfo 而非 WifiInfo，通过专用 Wi-Fi 回调保留真实 Wi-Fi 信息
+    wifiCb = Build() ? new WifiCB(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) : new WifiCB(0);
     try { cm.registerDefaultNetworkCallback(cb); } catch (Exception e) { android.util.Log.w("msh", "network cb", e); }
+    try { cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiCb); } catch (Exception e) { android.util.Log.w("msh", "wifi cb", e); }
     try { first.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException e) { }
   }
   void close() {
     try { cm.unregisterNetworkCallback(cb); } catch (Exception e) { }
+    try { cm.unregisterNetworkCallback(wifiCb); } catch (Exception e) { }
   }
   static final String UNKNOWN = "Android Wi-Fi"; final java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
   static boolean Build() { return android.os.Build.VERSION.SDK_INT >= 31; }
@@ -56,6 +60,16 @@ class Net {
       }
       save();
     }
+  }
+  class WifiCB extends ConnectivityManager.NetworkCallback {
+    WifiCB(int f) { super(f); }
+    public void onCapabilitiesChanged(android.net.Network n, NetworkCapabilities p) { wifiNc = p; save(); }
+    public void onLost(android.net.Network n) { wifiNc = null; save(); }
+  }
+  private NetworkCapabilities wifiCapabilities() {
+    NetworkCapabilities active = nc, observed = wifiNc;
+    if (active == null || !active.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return observed;
+    return observed != null && !(active.getTransportInfo() instanceof WifiInfo) ? observed : active;
   }
   static long num(InetAddress a) { byte[] b = a.getAddress(); return (b[0] & 255L) | (b[1] & 255L) << 8 | (b[2] & 255L) << 16 | (b[3] & 255L) << 24; }
   static void write(File d, String n, String s) { try { File t = new File(d, n + ".new"); Main.put(t, s); t.renameTo(new File(d, n)); } catch (IOException e) { } }
@@ -97,9 +111,9 @@ class Net {
       if (tmp.renameTo(target)) lastResolv = content;
     } catch (IOException e) { }
   }
-  private void syncSysNet(int kind, int curMtu) {
+  private void syncSysNet(int kind, int curMtu, boolean force) {
     File r = rootDir(); if (r == null) return;
-    if (kind == lastKind && curMtu == lastSysMtu) return;
+    if (!force && kind == lastKind && curMtu == lastSysMtu) return;
     lastKind = kind; lastSysMtu = curMtu;
     String[] ifs = {"eth0", "wlan0", "rmnet0"};
     for (int i = 0; i < ifs.length; i++) {
@@ -112,6 +126,11 @@ class Net {
       // 0x1043 含 IFF_RUNNING(0x40)，对齐 runtime/net.cc 有载波时的 flags
       Main.over(d, "flags", (up ? "0x1043" : "0x1003") + "\n");
     }
+  }
+  synchronized void refreshSysNet() {
+    NetworkCapabilities curNc = nc;
+    int kind = curNc == null && wifiNc == null ? 0 : droidmony.Link.INSTANCE.mode(conf, !wifi.isEmpty() ? 2 : !pc && curNc != null && curNc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 3 : 1);
+    syncSysNet(kind, mtu, true);
   }
   synchronized void modem() { String b = android.os.Build.getRadioVersion(); write(out, "modem", droidmony.Identity.INSTANCE.modem(conf, b == null || b.isEmpty() ? "unknown" : b)); }
   private boolean airplaneOn() {
@@ -157,7 +176,7 @@ class Net {
     } catch (UnknownHostException e) { return; }
     radio();
     boolean p2p4 = (ip != null && gw != null && (ip.equals(gw) || prefix == 32));
-    int kind = curNc == null ? 0 : droidmony.Link.INSTANCE.mode(conf, !wifi.isEmpty() ? 2 : !pc && curNc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 3 : 1);
+    int kind = curNc == null && wifiNc == null ? 0 : droidmony.Link.INSTANCE.mode(conf, !wifi.isEmpty() ? 2 : !pc && curNc != null && curNc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 3 : 1);
     // 兼容旧 5 列格式（ip prefix gw dns kind）供 runtime/net.cc 与 ril.cc 读取
     String t = num(ip) + " " + prefix + " " + num(gw) + " " + num(dns) + " " + kind + "\n";
     if (!t.equals(last)) { last = t; write(run, "net", t); write(out, "net", t); }
@@ -167,8 +186,8 @@ class Net {
         + "\nip6=" + ip6 + "\nip6_prefix=" + ip6Prefix + "\nip6_gw=" + ip6Gw + "\nip6_dns=" + ip6Dns
         + "\nv4_p2p=" + (p2p4 ? 1 : 0) + "\nairplane=" + (air ? 1 : 0) + "\ndata_on=" + (cellOn ? 1 : 0) + "\n";
     if (!ext.equals(lastExt) || !new File(out, "net_ext").exists()) { lastExt = ext; write(out, "net_ext", ext); }
-    if (curNc != null) writeResolv(dns, dns2, ip6Dns);
-    syncSysNet(kind, mtu);
+    if (curNc != null || wifiNc != null) writeResolv(dns, dns2, ip6Dns);
+    syncSysNet(kind, mtu, false);
   }
   /** What this app, so all of HarmonyOS, has sent and received, on the interface HarmonyOS sees (2 cable, 3 Wi-Fi, 4 mobile: Main.cable): for runtime/net.cc and /sys. */
   void traffic() {
@@ -239,7 +258,7 @@ class Net {
   /** Called now and then: strength changes without a call. */
   synchronized void radio() {
     StringBuilder w = new StringBuilder();
-    NetworkCapabilities curNc = nc;
+    NetworkCapabilities curNc = wifiCapabilities();
     WifiInfo i = curNc != null && curNc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && curNc.getTransportInfo() instanceof WifiInfo x ? x : null;
     if (i != null) {
       String s = i.getSSID();
