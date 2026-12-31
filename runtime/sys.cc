@@ -14,6 +14,8 @@ static bool digit(char c){ return c>='0'&&c<='9'; }
 static char*num(char*w,u64 v){ char t[24]; int k=0; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; return w; }
 // a process of ours: it runs this runtime. HarmonyOS' init and its services may signal nobody else on the phone.
 bool ours(i64 pid){ char b[40],l[256]; static char me[256]; static i64 ml; if(!ml)ml=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)me,255); memcpy(b,"/proc/",6); char*w=num(b+6,pid); memcpy(w,"/exe",5); i64 n=sc(N_readlinkat,-100,(u64)b,(u64)l,255); return n==ml&&n>0&&!memcmp(l,me,n); }
+// 仅在明确读取到 /proc/<pid>/exe 且路径与自身不同时判定为其他进程（避免受限 ROM 返回 -EACCES 误删在线监听项）
+bool other_proc(i64 pid){ char b[40],l[256]; static char me[256]; static i64 ml; if(!ml)ml=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)me,255); memcpy(b,"/proc/",6); char*w=num(b+6,pid); memcpy(w,"/exe",5); i64 n=sc(N_readlinkat,-100,(u64)b,(u64)l,255); return ml>0&&n>0&&(n!=ml||memcmp(l,me,n)); }
 static i64 real_pid(i64 p){ return p==1&&arena_have()&&A->init_pid?A->init_pid:p; } static i64 seen_pid(i64 p){ return p>1&&arena_have()&&p==A->init_pid?1:p; }
 static bool may_kill(i64 p){ if(p>0)return ours(p); if(p==-1)return false; i64 g=p?-p:sc(155,0); return ours(g); }
 static bool dotdot(const char*p){ for(;*p;p++)if(p[0]=='/'&&((p[1]=='.'&&((p[2]=='.'&&(p[3]=='/'||!p[3]))||p[2]=='/'||!p[2]))||p[1]=='/'))return true; return false; }

@@ -1,5 +1,14 @@
+/system/etc/init/hianalytics.cfg
+/system/etc/init/hiperf.cfg
+/system/etc/init/hiprofiler_daemon.cfg
+/system/etc/init/hiprofiler_plugins.cfg
+/system/etc/init/hiprofilerd.cfg
+/system/etc/init/hitrace.cfg
+/system/etc/init/hiview_upload.cfg
+/system/etc/init/hiviewcare_manager_service.cfg
 /system/etc/init/nearlink_service.cfg
 /system/etc/init/teecd.cfg
 /system/etc/init/tlogcat.cfg
 /system/etc/init/watchdog.cfg
+/system/etc/init/xperf.cfg
 /system/lib64/multimodalinput/autorun/libpointer_predict_insertion.z.so

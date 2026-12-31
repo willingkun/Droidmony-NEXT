@@ -157,7 +157,7 @@ bool net_ioctl(u32 cmd,u64 arg,i64&r){ if(((cmd<0x8910||cmd>0x8946)&&cmd!=0x89f0
     case 0x89f0: if(i==ETH)return false; if(turn(A->net.link,i,*v!=0))tell_link(i); break; // our own: the login part has or lost the network
     case 0x8946:{ u32*e=*(u32**)v; if(e&&*e==10)e[1]=carrier(i,c); else r=-95; break; } case 0x891a: case 0x891c: case 0x8922: case 0x8924: break; default: return false; } return true; }
 // ---- 容器内真实 TCP LISTEN 监听表，供 /proc/net/tcp 与 /proc/net/tcp6 读取（Android SELinux 禁止普通应用读真实 /proc/net/tcp*）----
-i64 dev_text(const char*s,int n); bool ours(i64 pid);
+i64 dev_text(const char*s,int n); bool ours(i64 pid); bool other_proc(i64 pid);
 static inline void put_str(char*b,int&n,int cap,const char*s){ while(*s&&n<cap-1)b[n++]=*s++; }
 static inline void put_hex_u32(char*b,int&n,int cap,u32 v,int w){ static const char H[]="0123456789ABCDEF"; for(int i=w-1;i>=0&&n<cap-1;i--)b[n++]=H[(v>>(i*4))&15]; }
 static inline void put_dec_pad(char*b,int&n,int cap,u32 v,int w){ char t[12]; int k=0; do t[k++]='0'+v%10; while(v/=10); while(k<w&&n<cap-1){ b[n++]=' '; w--; } while(k&&n<cap-1)b[n++]=t[--k]; }
@@ -191,13 +191,22 @@ i64 net_proc_tcp(bool v6){
   else put_str(b,n,sizeof b,"  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n");
   for(int i=0;i<64&&n+200<(int)sizeof b;i++){
     const TcpListen&e=snap[i]; if(!e.pid)continue;
-    // 仅在明确 -ESRCH(-3) 或存活但非 msh 进程时回收，避免 run-as 等受限域因 -EACCES(-13) 误删在线监听项
+    // 仅在明确 -ESRCH(-3) 或明确读取到不同可执行文件时回收，防止部分机型权限差异误删 hdcd 监听端口
     i64 kr=sc(129,e.pid,0);
-    if(kr==-3||(kr==0&&!ours(e.pid))){ lock(A->l); if(A->net.tcp[i].pid==e.pid&&A->net.tcp[i].port==e.port)A->net.tcp[i].pid=0; unlock(A->l); continue; }
-    if(v6!=(e.fam==10))continue;
+    if(kr==-3||(kr==0&&other_proc(e.pid))){ lock(A->l); if(A->net.tcp[i].pid==e.pid&&A->net.tcp[i].port==e.port)A->net.tcp[i].pid=0; unlock(A->l); continue; }
+    bool is_v4_mapped=false,is_any_v6=false;
+    u32 mapped_v4=0;
+    if(e.fam==10){
+      u8 z=0; for(int k=0;k<16;k++)z|=e.addr[k]; is_any_v6=(z==0);
+      u8 m=0; for(int k=0;k<10;k++)m|=e.addr[k];
+      if(!m&&e.addr[10]==0xff&&e.addr[11]==0xff){ is_v4_mapped=true; memcpy(&mapped_v4,e.addr+12,4); }
+    }
+    if(v6){ if(e.fam!=10)continue; }
+    else { if(e.fam!=2&&!is_any_v6&&!is_v4_mapped)continue; }
     put_dec_pad(b,n,sizeof b,(u32)sl++,4); put_str(b,n,sizeof b,": ");
     if(!v6){
-      u32 a; memcpy(&a,e.addr,4); put_hex_u32(b,n,sizeof b,a,8); b[n++]=':'; put_hex_u32(b,n,sizeof b,e.port,4);
+      u32 a=0; if(e.fam==2)memcpy(&a,e.addr,4); else if(is_v4_mapped)a=mapped_v4;
+      put_hex_u32(b,n,sizeof b,a,8); b[n++]=':'; put_hex_u32(b,n,sizeof b,e.port,4);
       put_str(b,n,sizeof b," 00000000:0000 0A 00000000:00000000 00:00000000 00000000 ");
     } else {
       for(int w=0;w<4;w++){ u32 a; memcpy(&a,e.addr+w*4,4); put_hex_u32(b,n,sizeof b,a,8); }

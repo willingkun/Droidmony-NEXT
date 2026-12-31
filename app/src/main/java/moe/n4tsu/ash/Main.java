@@ -443,7 +443,11 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     hibernate();
     // no HDR: HarmonyOS then draws everything else darker and expects the panel to shine brighter in return, which an Android app cannot order that way
     // the sound of the boot picture: without these lines it is off, or played at 0 of 15. HarmonyOS reads no parameters from vendor, so they go where it does look
-    String bs = "/sys_prod/variant/region_comm/china/resource/media/audio/animationsounds/bootSound.ogg"; int hdr = conf.on("hdr") && android.os.Build.VERSION.SDK_INT >= 34 ? 1 : 0; String hdcTcp = conf.on(droidmony.Settings.WIRELESS_DEBUG) ? "enable" : "disable"; if (new File(root, "sys_prod/etc/param").isDirectory()) put(new File(root, "sys_prod/etc/param/msh.para"), "const.bootanimation.bootsound=15\npersist.graphic.bootsound.enabled=1\n" + (pc ? "" : "const.sys.radio.vendorlib.path=/vendor/lib64/libmsh_ril.z.so\n") + "const.graphics.rgba_1010108_supported=false\npersist.sys.graphic.hdrimage.enabled=" + hdr + "\npersist.sys.graphic.hdrvideo.enabled=" + hdr + "\nconst.msh.hdc_tcp=" + hdcTcp + "\n" + Store.read(Store.parameters(this, id)));
+    String bs = "/sys_prod/variant/region_comm/china/resource/media/audio/animationsounds/bootSound.ogg"; int hdr = conf.on("hdr") && android.os.Build.VERSION.SDK_INT >= 34 ? 1 : 0; boolean wd = conf.on(droidmony.Settings.WIRELESS_DEBUG); String hdcTcp = wd ? "enable" : "disable";
+    // 对齐 hdcd.cfg/hdc.para 真实参数键，修复新装机或重置后 persist.hdc.mode.tcp 仍为 disable 导致轻启商店无法直装
+    String hdcParams = "const.msh.hdc_tcp=" + hdcTcp + "\npersist.hdc.mode.tcp=" + hdcTcp + "\npersist.hdc.control=" + (wd ? "true" : "false") + "\npersist.hdc.control.shell=" + (wd ? "true" : "false") + "\npersist.hdc.control.file=" + (wd ? "true" : "false") + "\npersist.hdc.control.fport=" + (wd ? "true" : "false") + "\n";
+    if (new File(root, "sys_prod/etc/param").isDirectory()) put(new File(root, "sys_prod/etc/param/msh.para"), "const.bootanimation.bootsound=15\npersist.graphic.bootsound.enabled=1\n" + (pc ? "" : "const.sys.radio.vendorlib.path=/vendor/lib64/libmsh_ril.z.so\n") + "const.graphics.rgba_1010108_supported=false\npersist.sys.graphic.hdrimage.enabled=" + hdr + "\npersist.sys.graphic.hdrvideo.enabled=" + hdr + "\n" + hdcParams + Store.read(Store.parameters(this, id)));
+    applyHilogTune();
     f = new File(root, "sys_prod/etc/bootanimation/bootanimation_custom_config.json"); if (f.exists() && new File(root + bs).exists()) java.nio.file.Files.write(f.toPath(), new String(java.nio.file.Files.readAllBytes(f.toPath())).replaceAll("(\"cust.bootanimation.sounds\"\\s*:\\s*\")\"", "$1" + bs + "\"").getBytes());
     // recordings without the treatment made for the microphones of Huawei's own machines: it makes the sound of a room ten to twenty times louder
     f = new File(root, "sys_prod/etc/audio/audio_effect_config.xml"); if (f.exists()) put(f, Store.read(f).replaceAll("\\s*<devicePort type=\"DEVICE_TYPE_MIC\" effectChain=\"EFFECTCHAIN_(RECORD|TRANS|VOICE_MESSAGE)\"/>", ""));
@@ -511,6 +515,34 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     String wantHash = sha256Hex(want);
     if (!wantHash.equals(readText(hashFile).trim())) put(hashFile, wantHash + "\n");
   }
+  void applyHilogTune() {
+    File f = new File(root, "system/etc/param/hilog.para");
+    if (!f.isFile()) return;
+    File bak = new File(base, "hilog.para.orig");
+    try {
+      String cur = readText(f);
+      if (!bak.isFile() && !cur.isEmpty() && !cur.contains("# msh-hilog-tuned")) put(bak, cur);
+      String orig = bak.isFile() ? readText(bak) : cur;
+      if (orig.isEmpty()) return;
+      String want;
+      if (conf.on(droidmony.Settings.JOURNAL)) {
+        want = orig;
+      } else {
+        want = orig
+            .replaceAll("(?m)^hilog\\.loggable\\.global=.*$", "hilog.loggable.global=W")
+            .replaceAll("(?m)^hilog\\.flowctrl\\.proc\\.on=.*$", "hilog.flowctrl.proc.on=true")
+            .replaceAll("(?m)^hilog\\.flowctrl\\.domain\\.on=.*$", "hilog.flowctrl.domain.on=true")
+            .replaceAll("(?m)^persist\\.sys\\.hilog\\.kmsg\\.on=.*$", "persist.sys.hilog.kmsg.on=false")
+            .replaceAll("(?m)^hilog\\.buffersize\\.global=.*$", "hilog.buffersize.global=131072")
+            .replaceAll("(?m)^hilog\\.buffersize\\.app=.*$", "hilog.buffersize.app=131072")
+            .replaceAll("(?m)^hilog\\.buffersize\\.core=.*$", "hilog.buffersize.core=131072");
+        if (!want.contains("# msh-hilog-tuned")) want += "\n# msh-hilog-tuned\n";
+      }
+      if (!want.equals(cur)) put(f, want);
+    } catch (IOException e) {
+      android.util.Log.w("msh", "hilog.para: " + e);
+    }
+  }
   void applyWebVulkan() {
     String mode = conf.get(droidmony.Settings.WEB_VULKAN);
     boolean mali = Limits.INSTANCE.getMali();
@@ -550,8 +582,8 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     // the build number has a part for each package that belongs to a phone; those for the country and the preinstalled apps are not in the firmware's file, and HarmonyOS writes an error in their place if it is told they are there
     f = new File(root, "sys_prod/etc/xml/compose_package_content.xml"); String x = Store.read(f); if (x.contains(">yes<") && !new File(root, "preload/etc/param/meta.para").exists()) put(f, x.replace(">yes<", ">no<"));
     f = new File(root, ".fake/proc/dsmm/dsl"); f.getParentFile().mkdirs(); put(f, droidmony.Identity.INSTANCE.first(Store.firmware(base, conf), conf, droidmony.Params.INSTANCE.parse(Store.read(Store.parameters(this, id)))));
-    // 默认开启无线调试（商店直装）且用户未显式关闭开发者模式时，启动前自动置为 true，避免手动连点版本号与重启
-    if (conf.on(droidmony.Settings.WIRELESS_DEBUG)) { File dev = new File(root, ".fake/proc/dsmm/developer"); String ds = Store.read(dev); if (!ds.contains("=false") && !ds.contains("=true")) { dev.getParentFile().mkdirs(); put(dev, "const.security.developermode.state=true\n"); } }
+    // 开启无线调试（商店直装）时确保开发者模式为 true，修复旧容器或误关导致轻启商店报错
+    if (conf.on(droidmony.Settings.WIRELESS_DEBUG)) { File dev = new File(root, ".fake/proc/dsmm/developer"); String ds = Store.read(dev); if (!ds.contains("=true")) { dev.getParentFile().mkdirs(); put(dev, "const.security.developermode.state=true\n"); } }
     f = new File(root, ".fake/proc/cmdline"); if (f.exists()) put(f, droidmony.Identity.INSTANCE.cmdline(Store.read(f), conf, zoneName(), Store.variant(root, conf), new File(root, "cust/hw/cn").isDirectory() ? "hw/cn" : "")); zone(); }
   String name() { String n = conf.get(droidmony.Settings.NAME); return n.isEmpty() ? "HarmonyOS" : n; }
   String zoneName() { String z = conf.get("zone"); return z.isEmpty() ? java.util.TimeZone.getDefault().getID() : z; }
@@ -626,7 +658,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       if (bt != null && k % (asleepNow ? 16 : 8) == 0) bt.save();
       Journal.trim(base); if (drawn && !logged && conf.on("log.all")) { logged = true; run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog"); }
       int n = frames() > 0 ? ((drawn && few == 0 && k % 3 != 0) ? 8 : countMsh(8, mshHead)) : 8;
-      dark = asleepNow ? dark + 1 : 0; boolean z = dark > 4 && !inPip; /* not while it switches off */ h.post(() -> wake.show(z, name(), java.util.TimeZone.getTimeZone(zoneName()))); few = frames() > 0 && n < 8 ? few + 1 : 0; if (few == 8) { endReason = "few=" + n; return false; } for (int i = 0; i < (drawn ? 1 : 14) && (drawn || frames() == 0); i++) Thread.sleep(drawn ? (z ? 3000 : 1500) : 50); } endReason = "turn"; return false; }
+      dark = asleepNow ? dark + 1 : 0; boolean z = dark > 4 && !inPip; /* not while it switches off */ senSetPaused(z); h.post(() -> wake.show(z, name(), java.util.TimeZone.getTimeZone(zoneName()))); few = frames() > 0 && n < 8 ? few + 1 : 0; if (few == 8) { endReason = "few=" + n; return false; } for (int i = 0; i < (drawn ? 1 : 14) && (drawn || frames() == 0); i++) Thread.sleep(drawn ? (z ? 3000 : 1500) : 50); } endReason = "turn"; return false; }
   static volatile boolean vibOn;
   static volatile Vibrator vibDev;
   static void vibPlay(Vibrator v, VibrationEffect eff) {
@@ -712,6 +744,8 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   static final java.util.HashMap<Integer, android.hardware.Sensor> senMap = new java.util.HashMap<>();
   static final java.util.HashMap<Integer, android.hardware.SensorEventListener> senActive = new java.util.HashMap<>();
   static final java.util.HashMap<Integer, Integer> senPeriod = new java.util.HashMap<>();
+  static final java.util.HashSet<Integer> senWanted = new java.util.HashSet<>();
+  static volatile boolean senPaused;
   static void senRegister(int ohType, int reqUs) {
     android.hardware.SensorManager sm = senMgr;
     android.hardware.Sensor s = senMap.get(ohType);
@@ -721,7 +755,11 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     int us = reqUs > 0 ? reqUs : senPeriod.getOrDefault(ohType, 20000);
     int minUs = s.getMinDelay();
     if (minUs > 0 && us < minUs) us = minUs;
-    if (us < 5000) us = 5000;
+    // 亮屏限制最小采样周期（陀螺仪/旋转矢量 100 Hz，其余 50 Hz），抑制 200 Hz 跨进程高频唤醒耗电
+    int floorUs = (ohType == 2 || ohType == 259 || ohType == 262) ? 10000 : 20000;
+    if (us < floorUs) us = floorUs;
+    senPeriod.put(ohType, us);
+    if (senPaused) return;
     final int type = ohType;
     android.hardware.SensorEventListener li = new android.hardware.SensorEventListener() {
       public void onSensorChanged(android.hardware.SensorEvent e) {
@@ -740,12 +778,29 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     };
     if (sm.registerListener(li, s, us, senHandler)) {
       senActive.put(ohType, li);
-      senPeriod.put(ohType, us);
+    }
+  }
+  static void senSetPaused(boolean pause) {
+    if (senPaused == pause) return;
+    synchronized (senActive) {
+      if (senPaused == pause) return;
+      senPaused = pause;
+      android.hardware.SensorManager sm = senMgr;
+      if (sm == null) return;
+      if (pause) {
+        for (android.hardware.SensorEventListener li : senActive.values()) sm.unregisterListener(li);
+        senActive.clear();
+      } else {
+        for (int type : new java.util.ArrayList<>(senWanted)) {
+          senRegister(type, senPeriod.getOrDefault(type, 20000));
+        }
+      }
     }
   }
   static void senStopAll() {
     android.hardware.SensorManager sm = senMgr;
     synchronized (senActive) {
+      senWanted.clear();
       if (sm != null) for (android.hardware.SensorEventListener li : senActive.values()) sm.unregisterListener(li);
       senActive.clear();
     }
@@ -784,14 +839,16 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
         if (senNext(cmd) < 3) continue;
         int op = cmd[0], type = cmd[1], us = cmd[2];
         synchronized (senActive) {
-          if (op == 2) senRegister(type, senPeriod.getOrDefault(type, 20000));
+          if (op == 2) { senWanted.add(type); senRegister(type, senPeriod.getOrDefault(type, 20000)); }
           else if (op == 3) {
+            senWanted.remove(type);
             android.hardware.SensorEventListener li = senActive.remove(type);
             if (li != null && senMgr != null) senMgr.unregisterListener(li);
           } else if (op == 4) {
             senPeriod.put(type, us);
-            if (senActive.containsKey(type)) senRegister(type, us);
+            if (senWanted.contains(type)) senRegister(type, us);
           } else if (op == 5) {
+            senWanted.clear();
             if (senMgr != null) for (android.hardware.SensorEventListener li : senActive.values()) senMgr.unregisterListener(li);
             senActive.clear();
           }
