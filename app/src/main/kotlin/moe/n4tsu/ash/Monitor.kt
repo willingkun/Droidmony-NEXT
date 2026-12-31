@@ -174,11 +174,17 @@ class Monitor(private val c: Context, private val id: String, private val frames
                         val st = readHead("/proc/$p/stat")
                         val cur = if (st.isNotEmpty()) Meter.ticks(st) else 0L
                         val delta = if (prevAppTicks.containsKey(pid)) (cur - (prevAppTicks[pid] ?: 0L)).coerceAtLeast(0L) else 0L
-                        // ArkWeb 渲染/GPU 进程与桌面基础加权，前台高 CPU 第三方应用凭增量自然排在最前
+                        // 按真实 CPU 增量优先排序，避免未活跃的后台第三方应用固定高加权挤掉正在使用的华为系统应用
+                        val isThirdParty = !cmd.contains("com.huawei.") && !cmd.contains("com.ohos.")
+                        val isKeySystem = cmd.contains("com.huawei.") && (
+                            cmd.contains("browser") || cmd.contains("appmarket") || cmd.contains("settings") ||
+                                cmd.contains("camera") || cmd.contains("photos") || cmd.contains("gallery")
+                            )
                         val bonus = when {
-                            cmd.contains("web_render") || cmd.contains("nweb") -> 4L
+                            cmd.contains("web_render") || cmd.contains("nweb") -> if (delta > 0L) 4L else 1L
                             cmd.contains("sceneboard") -> 2L
-                            !cmd.contains("com.huawei.") && !cmd.contains("com.ohos.") -> 6L
+                            isKeySystem -> if (delta > 0L) 3L else 1L
+                            isThirdParty -> if (delta > 0L) 4L else 0L
                             else -> 0L
                         }
                         newTicks[pid] = cur

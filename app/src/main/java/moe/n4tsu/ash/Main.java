@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 /** Starts HarmonyOS' init in the runtime (libmsh.so, an ordinary program in the app's library folder) and shows its screen (libscreen.so). */
 public class Main extends Activity implements SurfaceHolder.Callback, View.OnTouchListener {
   static { System.loadLibrary("screen"); System.loadLibrary("cam"); }
-  static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi, int panelW, int panelH, int rotation); static native void rate(int hz); static native void tune(int mode, int cap, int therm, int steady); static native void hintThreads(int[] tids); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h); static native long pulse(); static native void unseen(boolean on); static native int vibNext(int[] out, int cap); static native void senCatalog(int[] types, float[] ranges, float[] res, float[] powers, int[] minUs, int[] maxUs, int count); static native int senNext(int[] out); static native void senEvent(int type, long ts, int acc, float v0, float v1, float v2, float v3, int count);
+  static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi, int panelW, int panelH, int rotation); static native void rate(int hz); static native void tune(int mode, int cap, int therm, int steady); static native void hintThreads(int[] tids); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees, boolean tablet); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h); static native long pulse(); static native void unseen(boolean on); static native int vibNext(int[] out, int cap); static native void senCatalog(int[] types, float[] ranges, float[] res, float[] powers, int[] minUs, int[] maxUs, int count); static native int senNext(int[] out); static native void senEvent(int type, long ts, int acc, float v0, float v1, float v2, float v3, int count);
   static android.content.Context appCtx;
   static int torch(int cam, float level) {
     try {
@@ -226,7 +226,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       int hz = maxHz(d);
       if (hz >= 60 && hz != lastHz) { lastHz = hz; synchronized (turnOf) { if (whose == 1) rate(hz); } }
       if (panel == null) return;
-      if (pc) lies(d.getRotation() * 90);
+      if (pc) lies(d.getRotation() * 90, tablet);
       else if (panel.getRotation() != rotation()) view.postOnAnimation(() -> view.post(() -> {
         // Give surfaceChanged first chance to supply the new size.
         if (now == Main.this && seen && whose == 1 && panel.getRotation() != rotation() && view.getHolder().getSurface().isValid()) surfaceChanged(view.getHolder(), 0, width, height);
@@ -249,7 +249,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     if (w <= 0 || h <= 0 || pc && w < h) return;
     boolean resized = width > 0 && (width != w || height != h);
     int r = rotation(); Display d = getDisplay();
-    if (pc) { if (d != null) lies(d.getRotation() * 90); }
+    if (pc) { if (d != null) lies(d.getRotation() * 90, tablet); }
     else if (pose < 0 || panel != null && panel.getRotation() != r) posture(r);
     synchronized (turnOf) {
       if (pc && panelW == 0) { panelW = w; panelH = h; }

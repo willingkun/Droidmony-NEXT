@@ -115,8 +115,6 @@ struct Blur {
   VkSampler smp; VkDescriptorSetLayout set,none; VkPipelineLayout lay; VkPipeline shrink,across; VkShaderModule vs,fs;
   struct Pair { VkImage img[2]; VkImageView view[2]; VkDeviceMemory mem[2]; };
   struct Room { int tid; u32 w,h; Pair cur; } room[32];
-  // 延迟回收环扩至 32 槽：尺寸扩容时旧缓冲入环保留至少 32 次后再释放，降低高刷并发下 GPU 在途访问旧缓冲风险
-  Pair retired[32]; u32 ret_pos;
   Lock l;
 }; static Blur blurs[4]; static Lock blurs_init_l;
 static void pair_destroy(VkDevice d,Blur::Pair&p){

@@ -190,17 +190,17 @@ static void paint(Held*q,u32*out,int w,int h){ for(u32 i=0;i<q->n;i++){ DLayer&d
   float kx=(float)q->w/(float)w,ky=(float)q->h/(float)h,dw=(float)d.dst[2],dh=(float)d.dst[3]; int turn=(int)(d.flags>>2&3); for(int y=0;y<h;y++){ float py=((float)y+.5f)*ky-(float)d.dst[1]; if(py<0||py>=(float)d.dst[3])continue; for(int x=0;x<w;x++){ float px=((float)x+.5f)*kx-(float)d.dst[0]; if(px<0||px>=(float)d.dst[2])continue; u32 c[4]={d.color&255,d.color>>8&255,d.color>>16&255,255};
       if(mem){ u32 s[4]={}; for(int j=0;j<9;j++){ float u=(px+(float)(j%3-1)*kx/3)/dw,v0=(py+(float)(j/3-1)*ky/3)/dh; unturn(turn,u,v0); int ux=d.crop[0]+(int)(u*(float)d.crop[2]),uy=d.crop[1]+(int)(v0*(float)d.crop[3]); if(ux<0)ux=0; if(uy<0)uy=0; if(ux>=(int)a.stride)ux=(int)a.stride-1; if(uy>=(int)a.h)uy=(int)a.h-1; u32 v=((u32*)mem)[(size_t)uy*a.stride+(size_t)ux]; if(a.format==0x2b){ s[0]+=v>>2&255; s[1]+=v>>12&255; s[2]+=v>>22&255; s[3]+=(v>>30)*85; } else { s[0]+=v&255; s[1]+=v>>8&255; s[2]+=v>>16&255; s[3]+=v>>24; } } for(int k=0;k<4;k++)c[k]=s[k]/9; if(d.flags&2||a.format==2)c[3]=255; }
       u32 al=(u32)(d.alpha*256),o=out[y*w+x],left=256-(c[3]*al>>8)*256/255,r=0; for(int k=0;k<3;k++){ u32 was=o>>(16-8*k)&255,v=(c[k]*(d.flags&1?c[3]*al/255:al)+was*left)>>8; r|=(v>255?255:v)<<(16-8*k); } out[y*w+x]=r|0xff000000; } } if(mem)AHardwareBuffer_unlock(b->b,nullptr); } }
-struct Flight{ u64 seq; int n; struct{ SC*s; u64 old; int fd; }l[D_MAXL]; };
-static Lk done_l; static u64 done_max;
+struct Flight{ u64 seq; u32 gen; int n; struct{ SC*s; u64 old; int fd; }l[D_MAXL]; };
+static Lk done_l; static u64 done_max; static u32 run_gen;
 static void finish_flight(Flight*f){
   for(int i=0;i<f->n;i++){
     ASurfaceControl_release(f->l[i].s); if(f->l[i].fd>=0)close(f->l[i].fd);
     if(f->l[i].old)buf_drop(f->l[i].old,1,false);
   }
-  // 严格保证 D_DONE 单调递增，避免旧帧释放滞后时新帧先报完成导致旧缓冲被提前覆写闪屏
+  // 校验容器代际并严格保证 D_DONE 单调递增，避免上一轮迟到回调或旧帧释放滞后污染当前轮次
   bool send=false;
   done_l.lock();
-  if(f->seq>done_max){ done_max=f->seq; send=true; }
+  if(f->gen==__atomic_load_n(&run_gen,__ATOMIC_ACQUIRE)&&f->seq>done_max){ done_max=f->seq; send=true; }
   done_l.unlock();
   if(send)tell(D_DONE,f->seq);
   delete f;
@@ -325,7 +325,7 @@ static void show(DMsg&m,int*fds,int nf){
   sl.lock(); if(m.n>D_MAXL)m.n=D_MAXL; if(!frames++)LOG("first picture: %u layers",m.n); { timespec x; clock_gettime(1,&x); __atomic_store_n(&pulse,((u64)x.s*1000000+(u64)x.n/1000)<<20|(frames&0xfffff),__ATOMIC_RELAXED); } now_n=m.n; memcpy(now_l,m.l,m.n*sizeof(DLayer)); if(!visible||!root){ sl.unlock(); for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]); tell(D_DONE,m.seq); return; }
   bool need_rate=!__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE);
   float want_hz=(float)eff_hz();
-  Tx*t=ASurfaceTransaction_create(); Flight*f=new Flight; f->seq=m.seq; bool used[D_MAXL+1]={};
+  Tx*t=ASurfaceTransaction_create(); Flight*f=new Flight; f->seq=m.seq; f->gen=__atomic_load_n(&run_gen,__ATOMIC_ACQUIRE); bool used[D_MAXL+1]={};
   for(u32 i=0;i<m.n;i++){ DLayer&d=m.l[i]; u64 old=onsc[i];
     int*fp=(d.fence>=0&&d.fence<nf&&fds[d.fence]>=0)?&fds[d.fence]:nullptr;
     if(!layer(t,i,d,fp,need_rate,want_hz))continue;
@@ -535,7 +535,7 @@ J int Java_moe_n4tsu_ash_Main_asleep(void*,void*){ return __atomic_load_n(&off,_
 // waits until it changes
 J int Java_moe_n4tsu_ash_Main_brightness(void*,void*){ u64 o; read(LF,&o,8); return __atomic_load_n(&lit_n,__ATOMIC_ACQUIRE); }
 // HarmonyOS has ended: nobody will ask for its buffers again
-J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); done_l.lock(); done_max=0; done_l.unlock(); sl.lock(); now_n=0; __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); sl.unlock(); adpf.l.lock(); adpf_close_locked(); adpf.last_frame_ns=0; adpf.l.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); __atomic_store_n(&off,0,__ATOMIC_RELEASE); __atomic_store_n(&vsync_wanted,1,__ATOMIC_RELEASE); lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
+J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); done_l.lock(); __atomic_add_fetch(&run_gen,1,__ATOMIC_ACQ_REL); done_max=0; done_l.unlock(); sl.lock(); now_n=0; __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); sl.unlock(); adpf.l.lock(); adpf_close_locked(); adpf.last_frame_ns=0; adpf.l.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); __atomic_store_n(&off,0,__ATOMIC_RELEASE); __atomic_store_n(&vsync_wanted,1,__ATOMIC_RELEASE); lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
 J void Java_moe_n4tsu_ash_Main_senCatalog(void**env,void*,void*types,void*ranges,void*res,void*powers,void*minUs,void*maxUs,int count){
   if(count<0)count=0; if(count>SEN_MAX)count=SEN_MAX;
   int ty[SEN_MAX],mn[SEN_MAX],mx[SEN_MAX]; float rg[SEN_MAX],rs[SEN_MAX],pw[SEN_MAX];
