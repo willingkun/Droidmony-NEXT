@@ -26,6 +26,8 @@ E=$(printf '{"wait_timer":0,"prevent_self_review":false,"reviewers":[{"type":"Us
 P="repos/$R/environments/release/deployment-branch-policies"; [ -n "$(gh api "$P" --jq '.branch_policies[] | select(.name == "v*" and .type == "tag") | .id')" ] || api "only tags v* are released" -X POST "$P" -f 'name=v*' -f type=tag
 rule() { name=$1 target=$2 ref=$3 rules=$4; id=$(gh api "repos/$R/rulesets" --jq ".[] | select(.name == \"$name\") | .id"); if [ -n "$id" ]; then m=PUT p=/$id; else m=POST p=; fi
   if E=$(printf '{"name":"%s","target":"%s","enforcement":"active","conditions":{"ref_name":{"include":["%s"],"exclude":[]}},"rules":[%s]}' "$name" "$target" "$ref" "$rules" | gh api -X $m "repos/$R/rulesets$p" --input - 2>&1 > /dev/null); then echo "ok: $name"; else echo "NOT SET: $name: $E"; N=1; fi; }
-rule "main keeps its history" branch '~DEFAULT_BRANCH' '{"type":"deletion"},{"type":"non_fast_forward"}'
+# into main only with a pull request whose checks have passed, for the owner too (15368: GitHub Actions)
+C=; for c in "Rules of the repository" "App and tests" "code (c-cpp)" "code (actions)" dependencies; do C="$C${C:+,}{\"context\":\"$c\",\"integration_id\":15368}"; done
+rule "main keeps its history" branch '~DEFAULT_BRANCH' '{"type":"deletion"},{"type":"non_fast_forward"},{"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false,"allowed_merge_methods":["squash"]}},{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"do_not_enforce_on_create":false,"required_status_checks":['"$C"']}}'
 rule "releases stay what they are" tag 'refs/tags/v*' '{"type":"deletion"},{"type":"non_fast_forward"},{"type":"update"}'
 exit $N

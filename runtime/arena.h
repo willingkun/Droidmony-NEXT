@@ -22,7 +22,8 @@ struct Thread{ Work wq; Proc*p; u64 tp; u32 ev; u32 looper; Q todo; Txn*stack; b
 struct Proc{ u32 pid; int ctx; bool used,dead; u32 euid; u64 ubase,size; u64 cap; Q todo; Work waiting; int nwait,maxth,started,requested; Buf*bufs; Thread*th[64]; u32 nexth; u32 pins; char label[96]; int idx; u64 freeasync; Death*told; };
 struct Perm{ u32 token; u32 bits[64]; Perm*nx; };
 struct Exec{ u32 pid; bool ns; Ids ids; };
-struct Net{ u32 ids,up,addr,link; u64 l[256]; };                        // the pretended interfaces, a bit each: switched on, has its address, logged in; and who listens (net.cc)
+struct TcpListen{ u32 pid,uid; u16 fam,port; u8 addr[16]; };              // 容器内进程真实调用 listen() 的 TCP 监听表，供 /proc/net/tcp{,6} 查询
+struct Net{ u32 ids,up,addr,link; u64 l[256]; TcpListen tcp[64]; };     // the pretended interfaces, a bit each: switched on, has its address, logged in; and who listens (net.cc)
 struct Task{ u32 pid,uid,gid; char ctx[96]; };                         // who a process says it is, for those who ask the socket
 template<class T> struct Slab{ T*free; u32 top; };
 enum{ MAXPROC=1024 }; constexpr u64 BUFSZ=4ul<<20;

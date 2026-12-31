@@ -35,6 +35,28 @@ object Link {
         return text(m)
     }
 
+    /** Android WifiInfo.getCurrentSecurityType() -> HarmonyOS keyMgmt 字符串（支持 WEP/EAP/WPA3/OWE/过渡模式）。 */
+    fun securityKey(sec: Int): String? = when (sec) {
+        0 -> "NONE"
+        1 -> "WEP"
+        2, 11 -> "WPA-PSK"
+        3 -> "WPA-EAP"
+        4 -> "SAE"
+        5 -> "WPA3-EAP"
+        6 -> "OWE"
+        9 -> "WPA3-EAP-192"
+        else -> null
+    }
+
+    /** 解析 key=value 文本为有序映射（供 /dev/msh/net_ext、/dev/msh/bt 等共享状态文件复用）。 */
+    fun parseKv(text: String): Map<String, String> = lines(text)
+
+    /** 校验某个配置键是否属于网络或 SIM 伪装配置（变更时应立即刷新 run/net 与 /dev/msh 状态文件）。 */
+    fun isLinkKey(key: String): Boolean = key.startsWith("net.") || key.startsWith("sim.")
+
+    /** 将信号格数（支持 UI 0..5）钳制到有效区间，避免与 RIL 端不一致。 */
+    fun clampLevel(level: Int): Int = level.coerceIn(0, 5)
+
     /** What is wrong with a name, or null. A Wi-Fi name has 32 bytes, an operator's fits the card's file. */
     fun fits(name: String, wifi: Boolean) = name.none { it < ' ' } && name.encodeToByteArray().size <= if (wifi) 32 else 48
 }

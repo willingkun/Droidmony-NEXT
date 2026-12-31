@@ -4,8 +4,7 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**"]
-  pull_request:
-    paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**"]
+  pull_request: # always, because main waits for these checks; where only texts have changed the app is left out
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -25,14 +24,25 @@ jobs:
     name: Rules of the repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      only_texts: ${{ steps.what.outputs.only_texts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # with the state of main that the change is merged into
+      - name: Have only texts changed?
+        id: what
+        if: github.event_name == 'pull_request'
+        run: |
+          F=$(git diff --name-only HEAD^1 HEAD); echo "$F"
+          if [ -n "$F" ] && ! printf '%s\n' "$F" | grep -qvE '\.md$|^\.github/ISSUE_TEMPLATE/'; then echo "only_texts=yes" >> "$GITHUB_OUTPUT"; fi
       - run: sh tools/check.sh
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
   app:
     name: App and tests
+    needs: rules
+    if: needs.rules.outputs.only_texts != 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:

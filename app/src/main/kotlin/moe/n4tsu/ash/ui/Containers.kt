@@ -1,5 +1,7 @@
 package moe.n4tsu.ash.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -27,13 +29,44 @@ class Power(private val l: Live, private val scope: CoroutineScope) { var ask by
 
 /** The first tab: every container as a card, what is being made above them. */
 @Composable fun ContainersPage(open: (String) -> Unit) {
-    val l = LocalLive.current; val power = rememberPower(); val state = rememberLazyGridState(); val n = l.devices.count { l.on(it.id) }; val jobs = Installer.jobs.filter { !it.done }
+    val l = LocalLive.current; val c = LocalContext.current; val power = rememberPower(); val state = rememberLazyGridState(); val n = l.devices.count { l.on(it.id) }; val jobs = Installer.jobs.filter { !it.done }
+    var hidePhantom by remember { mutableStateOf(false) }
+    // 与 rememberLeave 同样监听 ON_RESUME：从开发者选项返回前台时重读子进程限制；解除限制时顺带清除本次手动关闭标记
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var processesOff by remember { mutableStateOf(Limits.processes(c)) }
+    DisposableEffect(lifecycle, c) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { val off = Limits.processes(c); processesOff = off; if (off) hidePhantom = false } }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    val showPhantom = !hidePhantom && l.devices.isNotEmpty() && !processesOff
     Page(t(R.string.containers), null, if (l.devices.isEmpty()) null else if (n > 0) t(R.string.of_running, n, l.devices.size) else LocalLive.current.say.count(R.plurals.containers_containers, l.devices.size), large = true,
         fab = { if (l.devices.isNotEmpty() || jobs.isNotEmpty()) SmallExtendedFloatingActionButton({ Text(t(R.string.create)) }, { Sign(R.drawable.ic_add, t(R.string.create)) } /* a screen reader hears the icon only */, { open("new") }, expanded = remember { derivedStateOf { state.firstVisibleItemIndex == 0 } }.value) }) { p ->
         LazyVerticalGrid(GridCells.Adaptive(340.dp), Modifier.fillMaxSize(), state, PaddingValues(16.dp, p.calculateTopPadding() + 8.dp, 16.dp, p.calculateBottomPadding() + 112.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (showPhantom) item(key = "phantom_warn", span = { GridItemSpan(maxLineSpan) }) { PhantomBanner({ hidePhantom = true }) }
             items(jobs, { "job${it.number}" }, { GridItemSpan(maxLineSpan) }) { j -> JobCard(j, Modifier.animateItem()) { open("job/${j.number}") } }
             if (l.known && l.devices.isEmpty() && jobs.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Nothing(R.drawable.ic_phone_android, t(R.string.no_container_yet), t(R.string.one_container_is_one_harmonyos)) { val h = ButtonDefaults.MediumContainerHeight; Button({ open("new") }, modifier = Modifier.padding(top = 12.dp).heightIn(h), shapes = ButtonDefaults.shapesFor(h), contentPadding = ButtonDefaults.contentPaddingFor(h)) { Sign(R.drawable.ic_add); Spacer(Modifier.width(8.dp)); Text(t(R.string.create_the_first_one)) } } }
             items(l.devices, { it.id }) { DeviceCard(it, power, Modifier.animateItem()) { open("device/${it.id}") } }
+        }
+    }
+}
+
+@Composable private fun PhantomBanner(dismiss: () -> Unit) {
+    val c = LocalContext.current; val cs = MaterialTheme.colorScheme
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(cs.errorContainer, cs.onErrorContainer)) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Sign(R.drawable.ic_warning, tint = cs.error)
+                Column(Modifier.weight(1f)) {
+                    Text(t(R.string.phantom_banner_title), style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    Text(t(R.string.phantom_banner_body), style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(dismiss, Modifier.size(32.dp)) { Sign(R.drawable.ic_close, t(R.string.close), Modifier.size(18.dp)) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ Limits.openDeveloper(c) }, shape = androidx.compose.foundation.shape.CircleShape, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), colors = ButtonDefaults.buttonColors(cs.error, cs.onError)) { Text(t(R.string.phantom_banner_dev), style = MaterialTheme.typography.labelLarge) }
+                FilledTonalButton({ c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("adb", Limits.ADB)) }, shape = androidx.compose.foundation.shape.CircleShape, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { Sign(R.drawable.ic_content_copy, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t(R.string.phantom_banner_copy), style = MaterialTheme.typography.labelLarge) }
+            }
         }
     }
 }
@@ -68,7 +101,7 @@ class Power(private val l: Live, private val scope: CoroutineScope) { var ask by
         }
     }
 }
-@Composable private fun RowScope.Measure(name: String, value: String) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+@Composable private fun RowScope.Measure(name: String, value: String) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(ltr(value), style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 /** 0 to 1; the page may already know that a container starts before it says so itself. */
 fun part(g: Stage, s: State?) = if (s != null && s.stage == g) s.part else if (g == Stage.PREPARE) 0f else g.part
 @Composable fun StageBar(g: Stage, s: State?) { if (g == Stage.STOPPING) LinearProgressIndicator(Modifier.fillMaxWidth().height(5.dp)) else { val p by androidx.compose.animation.core.animateFloatAsState(part(g, s), WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "start"); LinearProgressIndicator({ p }, Modifier.fillMaxWidth().height(5.dp), trackColor = MaterialTheme.colorScheme.outlineVariant) } }

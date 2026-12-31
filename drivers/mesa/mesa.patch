@@ -906,6 +906,23 @@
        crb.add(TPL1_A2D_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
        crb.add(SP_BIN_SIZE(CHIP, .binw = bin_w, .binh = bin_h));
  
+@@ -1504,6 +1522,16 @@
+ {
+    if (TU_DEBUG(SYSMEM)) {
+       cmd->state.rp.force_render_mode_reason = "TU_DEBUG(SYSMEM)";
++      return true;
++   }
++
++   /* msh: on an Adreno 830 (Redmi K90, KGSL) HarmonyOS' lists moved with 11
++    * pictures a second when drawn tile by tile, and with 120 without tiles.
++    * The cause is not known. TU_DEBUG=gmem draws in tiles there too.
++    */
++   if ((cmd->device->physical_device->dev_id.chip_id & 0xffffff00) == 0x44050000 &&
++       !TU_DEBUG(GMEM)) {
++      cmd->state.rp.force_render_mode_reason = "Adreno 830";
+       return true;
+    }
+
 @@ -1642,6 +1670,9 @@
           .lrz_feedback_zmode_mask = feedback_mask,
           .force_lrz_dis = CHIP >= A7XX && disable_lrz,
@@ -1025,7 +1042,26 @@
     if (map == MAP_FAILED)
        return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
  
-@@ -1968,8 +2023,9 @@
+@@ -1229,11 +1284,13 @@
+       const struct kgsl_syncobj *sync = syncobjs[i];
+       if (sync->state == KGSL_SYNCOBJ_STATE_SIGNALED)
+          continue;
+-      if (sync->state == KGSL_SYNCOBJ_STATE_UNSIGNALED) {
+-         kgsl_syncobj_reset(&ret);
+-         *out = ret;
+-         return VK_SUCCESS;
+-      }
++      /* msh: Flutter's Impeller waits twice for the semaphore of an acquired
++       * image. The first wait has used it up, and the submission that did it is
++       * ahead on the same queue: nothing is left to wait for. Handing on the
++       * unsignaled state made the kernel refuse the submission (device lost).
++       */
++      if (sync->state == KGSL_SYNCOBJ_STATE_UNSIGNALED)
++         continue;
+
+       if (ret.state == KGSL_SYNCOBJ_STATE_SIGNALED) {
+          /* If `ret` wasn't assigned before - just dup the `sync` into it. */
+@@ -1968,8 +2025,9 @@
           uint32_t value = device->queues[i][q].msm_queue_id;
           VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                         &value, sizeof(value));
@@ -1519,21 +1555,32 @@
     default:
        UNREACHABLE("unsupported!");
     }
-@@ -248,6 +260,13 @@
-       break;
-    }
- #endif
+@@ -245,6 +257,13 @@
+    case KOPPER_WIN32: {
+       VkWin32SurfaceCreateInfoKHR *win32 = (VkWin32SurfaceCreateInfoKHR *)&cdt->info.bos;
+       he = _mesa_hash_table_search(&screen->dts, win32->hwnd);
++      break;
++   }
++#endif
 +#ifdef VK_USE_PLATFORM_OHOS
 +   case KOPPER_OHOS: {
 +      VkSurfaceCreateInfoOHOS *ohos = (VkSurfaceCreateInfoOHOS *)&cdt->info.bos;
 +      he = _mesa_hash_table_search(&screen->dts, ohos->window);
-+      break;
-+   }
-+#endif
-    default:
-       UNREACHABLE("unsupported!");
+       break;
     }
-@@ -328,6 +347,7 @@
+ #endif
+@@ -320,7 +339,9 @@
+    }
+    cswap->scci.presentMode = cdt->present_mode;
+    cswap->scci.minImageCount = cdt->caps.minImageCount;
+-   cswap->scci.preTransform = cdt->caps.currentTransform;
++   /* nothing here draws turned for a window on its side: the system has to turn the picture */
++   cswap->scci.preTransform = cdt->caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ?
++                              VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : cdt->caps.currentTransform;
+    if (cdt->formats[1])
+       cswap->scci.pNext = &cdt->format_list;
+
+@@ -328,6 +349,7 @@
     switch (cdt->type) {
     case KOPPER_X11:
     case KOPPER_WIN32:
@@ -1541,7 +1588,7 @@
        /* With Xcb, minImageExtent, maxImageExtent, and currentExtent must always equal the window size.
         * ...
         * Due to above restrictions, it is only possible to create a new swapchain on this
-@@ -465,6 +485,7 @@
+@@ -465,6 +487,7 @@
              break;
           case KOPPER_WAYLAND:
           case KOPPER_WIN32:
@@ -1549,20 +1596,20 @@
              _mesa_hash_table_init(&screen->dts, screen, _mesa_hash_pointer, _mesa_key_pointer_equal);
              break;
           default:
-@@ -534,6 +555,13 @@
-    case KOPPER_WIN32: {
-       VkWin32SurfaceCreateInfoKHR *win32 = (VkWin32SurfaceCreateInfoKHR *)&cdt->info.bos;
-       _mesa_hash_table_insert(&screen->dts, win32->hwnd, cdt);
-+      break;
-+   }
-+#endif
+@@ -537,6 +560,13 @@
+       break;
+    }
+ #endif
 +#ifdef VK_USE_PLATFORM_OHOS
 +   case KOPPER_OHOS: {
 +      VkSurfaceCreateInfoOHOS *ohos = (VkSurfaceCreateInfoOHOS *)&cdt->info.bos;
 +      _mesa_hash_table_insert(&screen->dts, ohos->window, cdt);
-       break;
++      break;
++   }
++#endif
+    default:
+       UNREACHABLE("unsupported!");
     }
- #endif
 --- a/src/gallium/drivers/zink/zink_kopper.h
 +++ b/src/gallium/drivers/zink/zink_kopper.h
 @@ -76,7 +76,8 @@

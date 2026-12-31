@@ -1,3 +1,62 @@
+# Which Mali GPUs can run it
+
+**[adamk324](https://github.com/adamk324) tested the Immortalis-G925 on a Xiaomi 15T Pro.** A Pixel 9 Pro with a Mali-G715 has also reached the setup guide. If you try another phone, please report how far it gets.
+
+![HarmonyOS 7 on the Xiaomi 15T Pro: setup guide, home screen, editing it, a panel over it, settings](mali-g925.jpg)
+
+*Taken on that phone on 2026-12-28. The name of the Wi-Fi is painted over.*
+
+To find your GPU: Android's settings name the chip under "About phone", and Droidmony shows it on the page "Requirements".
+
+## Works, tested
+
+| GPU | Phone | What works | Not tried yet |
+| --- | --- | --- | --- |
+| **Mali-G1-Ultra MC12** | **vivo V2502A**, Dimensity 9500, Android 17 | Cold start, home, browser (ArkWeb Vulkan), audio/video, LTPO 1.95 FPS idle / 90–120 FPS swipe | Camera, long soak |
+| **Immortalis-G925 MC12** | **Xiaomi 15T Pro**, Dimensity 9400+, 12 GB, Android 17, kernel 6.6 | Start, setup guide, lock screen, home screen, settings, sound of the start | Browser, camera, films, a long run |
+| **Mali-G715 MC7** | **Pixel 9 Pro**, Tensor G4, Android 17, kernel 6.1, kbase 1.38 | Start and pages of the setup guide (Pura 70 Pro+ 7.0.0.107 SP8) | Home screen, apps, a long run |
+
+On this Pixel, PanVK times out on the second command stream when three share a queue group. Droidmony asks PanVK for a group per stream on Tensor G4. This also turns off incremental rendering, so a scene that fills the tiler heap may still fail. See [panvk-kbase-android #46](https://github.com/zenithblue-oss/panvk-kbase-android/issues/46).
+
+## May work, by phone
+
+These GPUs take their work the same way as the G925 (a "command stream frontend"), which is what Droidmony's fences for Mali need (`drivers/kbase.h`), and the driver, PanVK, knows them. For those marked with * the makers of the [patches for Arm's kernel driver](https://github.com/zenithblue-oss/panvk-kbase-android) report that their own driver tests passed; that was with Android, not with HarmonyOS.
+
+| Mali GPU | Chips | Phones and tablets, for example |
+|---|---|---|
+| G1-Ultra*, G1-Premium, G1-Pro | Dimensity 9500, 9600 / 9600M (`MT6993`) | vivo X300, OPPO Find X9 |
+| G925*, G725, G625 | Dimensity 9400, 9400+ | vivo X200, OPPO Find X8, Galaxy Tab S11 |
+| G720*, G620 | Dimensity 9300, 9300+, 8400 | Xiaomi 14T Pro, vivo X100, POCO X7 Pro, Galaxy Tab S10+ |
+| G715*, G615* | Dimensity 9200, 9200+, 8300, 7300; Tensor G3, G4 | Xiaomi 13T Pro, Xiaomi 14T, POCO X6 Pro, Pixel 8, Pixel 9 |
+| G710*, G610 | Dimensity 9000, 8000, 8100, 8200, 7200; Tensor G2 | Xiaomi 13T, Redmi Note 13 Pro+, Pixel 7 |
+| G310 | few phones | |
+
+The same model can be sold with different chips: look at the chip, not only at the name. Phones with little memory or a small GPU (7200, 7300) may start and still be too slow to use.
+
+What decides beside the GPU: Android 12, Linux 4.19 or newer, 13 GB of free storage, and enough memory: about 150 processes run, they took some 3 to 4 GB on the phone above. Another maker's memory allocator can bring surprises of its own; MediaTek's did ([how it works](how-it-works.md)).
+
+**A first start on another Mali phone can restart the phone.** That happened here once, before the fault was found. Save what is open in other apps.
+
+## Does not work
+
+| Mali | Why |
+|---|---|
+| G78, G77, G68, G57 (Pixel 6, Galaxy S21 with Exynos, Helio G99 and many cheaper phones) | They take their work in another way (a "job manager"). PanVK knows them, but the fences of `drivers/kbase.h` do not exist there; something else would have to be written |
+| G76, G72, G71, G52, G51, G31 | The same, and they are slow for HarmonyOS' glass effects |
+| G510 | Not in the driver's table of models |
+| G2-Ultra NX (Dimensity 9600 Pro, `MT6995`, arch v15 Magni) | Not yet supported by upstream `panvk-kbase-android` v27.0.0 / Mesa (`PER_ARCH_FUNCS` stops at v14 and `pan_model.c` has no v15 entry yet); CSF probing does not block it once upstream adds v15 support |
+| T series | Too old: no Vulkan driver for them |
+
+Even a phone whose Mali is in the table above can stop at the logo: the requirements check cannot test every driver path in advance.
+
+## Fences, caching and driver tests
+
+The fences for Mali (`drivers/kbase.h`) use kbase's KCPU queues to make real `sync_file` descriptors. After raising the shared number they clean the cache line to the point of coherence, and the fence cache in `drivers/link.h` reuses a fence for the same sequence number instead of queueing dozens of copies. `drivers/mali/mali.patch` also bounds CPU waits on external sync files (`PANVK_KBASE_SYNC_WAIT_TIMEOUT_MS`, default 3000 ms), frees sync-file waiter descriptors when semaphores are reused or destroyed, keeps out-of-range constant-table reads inside the table, and clears `BASE_MEM_COHERENT_SYSTEM` on buffers that go to the screen.
+
+`tests/kbase.cc` and `tests/mali.cc` test those fences and the PanVK driver directly on a phone, without starting HarmonyOS. Their header comments give the build and `adb` commands.
+
+---
+
 # 联发科天玑 / Mali GPU 支持说明
 
 Droidmony 通过 Mesa **PanVK** 直接在 Arm 原生内核驱动（`/dev/mali0`，`mali_kbase`）上运行，无需 Root 权限，支持具备 CSF（Command Stream Frontend）硬件队列的 Mali / Immortalis GPU。
@@ -6,7 +65,7 @@ Droidmony 通过 Mesa **PanVK** 直接在 Arm 原生内核驱动（`/dev/mali0`�
 
 | Mali / Immortalis GPU | 架构代次 | 代表天玑芯片 | 典型设备 |
 | --- | --- | --- | --- |
-| Mali-G1-Ultra / G1-Premium / G1-Pro | 5th Gen (v14, CSF) | 天玑 9500 (`MT6993`) | vivo X300 系列 (`V2502A`)、OPPO Find X9 |
+| Mali-G1-Ultra / G1-Premium / G1-Pro | 5th Gen (v14, CSF) | 天玑 9500 / 9600 / 9600M (`MT6993`) | vivo X300 系列 (`V2502A`)、OPPO Find X9 |
 | Immortalis-G925 / Mali-G725 / G625 | 5th Gen (v13, CSF) | 天玑 9400 / 9400+ (`MT6991`) | 小米 15T Pro、vivo X200、OPPO Find X8 |
 | Immortalis-G720 / Mali-G720 / G620 | 5th Gen (v12, CSF) | 天玑 9300 / 9300+ / 8400 | vivo X100、小米 14T Pro、Galaxy Tab S10+ |
 | Immortalis-G715 / Mali-G715 / G615 | Valhall (v11, CSF) | 天玑 9200 / 9200+ / 8300 / 7300 | 小米 13T Pro / 14T、POCO X6 Pro |
@@ -24,7 +83,8 @@ Droidmony 通过 Mesa **PanVK** 直接在 Arm 原生内核驱动（`/dev/mali0`�
 | 高通骁龙 7xx / 8xx（Adreno 7xx / 840） | KGSL + Turnip | 已适配 | 合入 Flutter 双等 semaphore 去重与低描述符集恢复；本轮未在骁龙真机复测 |
 | 高通骁龙 6xx（Adreno 650 等） | KGSL + Turnip（旧同步源） | 已合入补丁 | `drivers/link.h` 支持 `SyncSource` 回退，`blur.h` 自动切 `set 3` 并恢复绑定（无真机实测） |
 | 高通骁龙 8E6 / SM8950（Adreno 845 / 850） | KGSL + Turnip（gen81100） | 补丁已写入 | `drivers/mesa/mesa.patch` 已合入 `Adreno 845/850` 支持，待后续 CI 重编 `vulkan.tu.so`（Issue #1，无真机实测） |
-| 联发科天玑 7200–9500（Mali CSF） | kbase + PanVK (v10–v14) | 已真机验证 | vivo V2502A（天玑 9500 / G1-Ultra）实测 120 Hz 流畅运行，默认启用 ArkWeb Vulkan 规避浏览器崩溃 |
+| 联发科天玑 7200–9500 / 9600M（Mali CSF） | kbase + PanVK (v10–v14) | 已真机验证 | vivo V2502A（天玑 9500 / G1-Ultra）实测运行，默认启用 ArkWeb Vulkan；天玑 9600 / 9600M（`MT6993` 系 G1-Ultra）归属同一 v14 支持范围 |
+| 联发科天玑 9600 Pro（`MT6995`，Mali-G2-Ultra NX） | kbase + PanVK (v15 Magni) | 暂不支持（待上游） | 探测层（`drivers/kbase.h` / `icd.cc`）不拦截 v15 CSF，但当前上游 `panvk-kbase-android` v27.0.0 与 Mesa `pan_model.c` 仅实现到 v14（`PER_ARCH_FUNCS(14)`），无 v15 后端与公开 `PAN_PROD_ID` |
 | Google Tensor G3 / G4（Mali-G715） | kbase 1.38 + PanVK | 已合入缓解 | `Graphics.kt` 自动注入 `PANVK_KBASE_TILER_IR=0` 避免多子队列超时（缓解 Issue #3，无真机实测） |
 | 华为麒麟 8000（Mali-G610 CSF） | kbase + PanVK (v10) | 实验观察 | 属 CSF 理论支持范围；上游 `#124` 存在外部导入失败，已增强 `icd.cc` 诊断日志与环境变量透传接口 |
 | 联发科/麒麟旧 JM Mali（G78/G77/G68/G57） | kbase JM | 暂不支持 | 需二期软同步桥与 JM PanVK 分支，`Limits.probeGpu()` 诚实拦截 |

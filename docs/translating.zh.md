@@ -9,6 +9,8 @@
 | 英文（原文） | [`app/src/main/res/values/strings.xml`](../app/src/main/res/values/strings.xml) |
 | 日文 | [`app/src/main/res/values-ja/strings.xml`](../app/src/main/res/values-ja/strings.xml) |
 | 简体中文 | [`app/src/main/res/values-zh-rCN/strings.xml`](../app/src/main/res/values-zh-rCN/strings.xml) |
+| 繁体中文（台湾） | [`app/src/main/res/values-zh-rTW/strings.xml`](../app/src/main/res/values-zh-rTW/strings.xml) |
+| 阿拉伯文 | [`app/src/main/res/values-ar/strings.xml`](../app/src/main/res/values-ar/strings.xml) |
 
 ## 修改译文
 

@@ -13,7 +13,7 @@ enum { ST_NATIVE_BUFFER=1000453001, ST_SWAPCHAIN_IMAGE=1000453002 }; // VK_OHOS_
 struct VkNativeBufferOHOS { VkStructureType sType; const void*pNext; BufferHandle*handle; };
 #define API static VKAPI_ATTR
 static PFN_vkGetInstanceProcAddr tu_gipa; static PFN_GetPhysicalDeviceProcAddr tu_gpdpa; static PFN_vkGetDeviceProcAddr tu_gdpa; static VkInstance inst; static VkDevice dev0;
-static bool mali; static bool loaded_ok; static bool ro_ext_ok; static pthread_once_t load_once=PTHREAD_ONCE_INIT;
+static bool mali; static bool loaded_ok; static pthread_once_t load_once=PTHREAD_ONCE_INIT;
 // 队列 -> 设备映射表，支持多设备场景准确归属 VkDevice（避免硬编码全局 dev0）
 struct QMap { VkQueue q; VkDevice d; }; static QMap qmap[32]; static Lock ql;
 static void q_note(VkQueue q,VkDevice d){ if(!q||!d)return; ql.lock(); for(auto&e:qmap)if(e.q==q||!e.q){ e.q=q; e.d=d; break; } ql.unlock(); }
@@ -194,6 +194,7 @@ API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ if
   AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
   size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0; for(u32 j=0;j<wc;j++){ bool d=acq_sim_wait(snap,dirty,b[i].pWaitSemaphores[j],q); dr[o+j]=d; any|=d; } if(b[i].pSignalSemaphores)for(u32 j=0;j<b[i].signalSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphores[j]); o+=wc; }
   if(!any){ if(dr!=ds)free(dr); VkResult r=D(vkQueueSubmit)(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
+  // Pre-scan per-batch pNext chains so caller structs are never mutated in place.
   size_t pbytes=0,tvn=0,dgn=0; u8 bks[16]; u8*bk=n<=16?bks:(u8*)calloc(n,1); if(!bk){ if(dr!=ds)free(dr); return VK_ERROR_OUT_OF_HOST_MEMORY; }
   o=0; bool can_drop=false;
   for(u32 i=0;i<n;i++){ u32 cnt=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0; bool d_i=false; for(u32 j=0;j<cnt;j++)d_i|=dr[o+j]!=0;
@@ -262,6 +263,7 @@ API VkResult x_vkQueueBindSparse(VkQueue q,u32 n,const VkBindSparseInfo*b,VkFenc
   VkResult r=D(vkQueueBindSparse)(q,n,b,f);
   if(!r)acq_commit(snap,dirty);
   return r; }
+
 API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w,VkImage,int*fd){
   // 32 槽信号量池按 busy 位图借出/归还：仅在取槽与还槽时极短持锁，无锁执行 vkQueueSubmit 与 vkGetSemaphoreFdKHR，避免多队列提交串行阻塞
   static VkSemaphore ring[32]; static VkDevice ring_dev[32]; static u32 busy,at; static Lock l;
@@ -299,7 +301,13 @@ API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w
   VkSubmitInfo b={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,n,w,st,0,nullptr,fd&&s?1u:0u,&s};
   VkResult r=D(vkQueueSubmit)(q,1,&b,VK_NULL_HANDLE);
   if(!r&&fd&&s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=D(vkGetSemaphoreFdKHR)(d,&g,fd); }
-  if(slot_idx>=0){ l.lock(); busy&=~(1u<<(u32)slot_idx); l.unlock(); }
+  if(slot_idx>=0){
+    l.lock();
+    // 提交或导出失败时信号量可能停留在 signaled 状态，销毁槽位避免污染后续复用
+    if(r&&ring[slot_idx]==s){ D(vkDestroySemaphore)(d,s,nullptr); ring[slot_idx]=VK_NULL_HANDLE; ring_dev[slot_idx]=VK_NULL_HANDLE; }
+    busy&=~(1u<<(u32)slot_idx);
+    l.unlock();
+  }
   else if(ephemeral&&s)D(vkDestroySemaphore)(d,s,nullptr);
   if(st!=st_small)free(st);
   return r;
@@ -312,6 +320,19 @@ static const char*const need[]={"VK_KHR_external_memory_fd","VK_EXT_external_mem
 API VkResult x_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p,const char*layer,u32*n,VkExtensionProperties*o){ auto f=I(vkEnumerateDeviceExtensionProperties); u32 k=0; VkResult r=f(p,layer,&k,nullptr); if(r)return r; VkExtensionProperties*t=(VkExtensionProperties*)calloc(k+2,sizeof(VkExtensionProperties)); if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY; f(p,layer,&k,t); memcpy(t+k,own,sizeof own); k+=2; if(!o)*n=k; else { u32 c=*n<k?*n:k; memcpy(o,t,c*sizeof *t); *n=c; r=c<k?VK_INCOMPLETE:VK_SUCCESS; } free(t); return r; }
 API void x_vkGetDeviceQueue(VkDevice d,u32 f,u32 i,VkQueue*q){ D(vkGetDeviceQueue)(d,f,i,q); if(q)q_note(*q,d); }
 API void x_vkGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2*i,VkQueue*q){ D(vkGetDeviceQueue2)(d,i,q); if(q)q_note(*q,d); }
+// 按 VkDevice 记录光栅化顺序附件访问是否真正可用（扩展已启用且对应颜色附件 feature 已显式开启），未找到的设备安全默认为 false
+struct RoDev { VkDevice d; bool ok; }; static RoDev ro_devs[32]; static Lock ro_l;
+static bool ro_feat_chain(const void*p){ auto*f=(const VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT*)find(p,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT); return f&&f->rasterizationOrderColorAttachmentAccess==VK_TRUE; }
+static bool ro_feat_enabled(const void*p){
+  // ARM 的 feature 结构体与 sType 均为 EXT 的别名（vulkan_core.h），一个 sType 即可同时识别 EXT/ARM；pEnabledFeatures 仅含核心 VkPhysicalDeviceFeatures（无 pNext），扩展 feature 只在 pNext 链或 VkPhysicalDeviceFeatures2::pNext 链中
+  if(ro_feat_chain(p))return true;
+  if(auto*f2=(const VkPhysicalDeviceFeatures2*)find(p,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2))if(ro_feat_chain(f2->pNext))return true;
+  return false;
+}
+static bool ro_ext_enabled(u32 n,const char*const*names){ for(u32 i=0;i<n;i++)if(!strcmp(names[i],"VK_EXT_rasterization_order_attachment_access")||!strcmp(names[i],"VK_ARM_rasterization_order_attachment_access"))return true; return false; }
+static void ro_dev_set(VkDevice d,bool ok){ if(!d)return; ro_l.lock(); RoDev*s=nullptr; for(auto&e:ro_devs){ if(e.d==d){ s=&e; break; } if(!e.d&&!s)s=&e; } if(s){ s->ok=ok; s->d=d; } ro_l.unlock(); }
+static void ro_dev_del(VkDevice d){ if(!d)return; ro_l.lock(); for(auto&e:ro_devs)if(e.d==d)e={}; ro_l.unlock(); }
+static bool ro_dev_ok(VkDevice d){ if(!d)return false; bool ok=false; ro_l.lock(); for(auto&e:ro_devs)if(e.d==d){ ok=e.ok; break; } ro_l.unlock(); return ok; }
 API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){
   // 枚举物理设备支持的全部扩展，仅在支持时追加 need 扩展，且若仅暴露 VK_ARM_rasterization_order_attachment_access 自动回退映射
   u32 en=0; VkExtensionProperties*ep=nullptr;
@@ -336,15 +357,18 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
   }
   free(ep);
   k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e;
+  // 以最终传给 vkCreateDevice 的 k 扩展列表为准（含 EXT->ARM 回退映射），并要求 pNext 链中显式启用颜色附件 feature
+  bool ro_ok=ro_ext_enabled(k.enabledExtensionCount,k.ppEnabledExtensionNames)&&ro_feat_enabled(k.pNext);
   __atomic_store_n(&tu_gdpa,I(vkGetDeviceProcAddr),__ATOMIC_RELEASE);
   VkResult r=I(vkCreateDevice)(p,&k,a,o);
   if(!r){
-    if(has_ext_ro||has_arm_ro)__atomic_store_n(&ro_ext_ok,true,__ATOMIC_RELEASE);
+    ro_dev_set(*o,ro_ok);
     VkDevice z=VK_NULL_HANDLE; __atomic_compare_exchange_n(&dev0,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
   }
   else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); }
   free(e); return r;
 }
+API void x_vkDestroyDevice(VkDevice d,const VkAllocationCallbacks*a){ ro_dev_del(d); D(vkDestroyDevice)(d,a); }
 #include "blur.h"
 // ---- entry points ----
 // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
@@ -400,7 +424,7 @@ static bool fetch_has(VkShaderModule m){
 API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ fetch_add(*o); break; } return r; }
 API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ fetch_del(m); D(vkDestroyShaderModule)(d,m,a); }
 API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){
-  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE)||!__atomic_load_n(&ro_ext_ok,__ATOMIC_ACQUIRE))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE)||!ro_dev_ok(d))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
   VkGraphicsPipelineCreateInfo k_stk[16]; VkPipelineColorBlendStateCreateInfo b_stk[16];
   VkGraphicsPipelineCreateInfo*k=n<=16?k_stk:(VkGraphicsPipelineCreateInfo*)calloc(n,sizeof(*k));
   VkPipelineColorBlendStateCreateInfo*b=n<=16?b_stk:(VkPipelineColorBlendStateCreateInfo*)calloc(n,sizeof(*b));
@@ -429,12 +453,12 @@ static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance,const ch
 // 0 for the renderer, because with a tile size it leaves out everything between several changed places and counts on an addition of Huawei's to keep it.
 // When the clock and the text cursor changed together, the box around both lost its icons, texts and windows.
 API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){ static int rs=-1; int v=__atomic_load_n(&rs,__ATOMIC_ACQUIRE); if(v<0){ char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255); if(f>=0)close(f); b[n>0?n:0]=0; v=strstr(b,"render_service")!=nullptr?1:0; __atomic_store_n(&rs,v,__ATOMIC_RELEASE); } if(v)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g); }
-static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
+static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkDestroyDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
  E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCmdBindDescriptorSets),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkDestroySemaphore),E(vkImportSemaphoreFdKHR),E(vkQueueSubmit),E(vkQueueSubmit2),{"vkQueueSubmit2KHR",(PFN_vkVoidFunction)x_vkQueueSubmit2},E(vkQueueBindSparse),E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
 static PFN_vkVoidFunction look(const char*n){
   if(n[0]!='v'||n[1]!='k')return nullptr;
   char c=n[2];
-  // 拦截表首字母含 A/B/C/D/E/G/I/Q/S，其余直接跳过
+  // 拦截表首字母仅含 A/B/C/D/E/G/I/Q/S，其余直接跳过
   if(c!='A'&&c!='B'&&c!='C'&&c!='D'&&c!='E'&&c!='G'&&c!='I'&&c!='Q'&&c!='S')return nullptr;
   for(auto&e:mine)if(e.n[2]==c&&!strcmp(e.n+3,n+3))return e.f;
   return nullptr;

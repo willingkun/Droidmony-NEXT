@@ -18,15 +18,15 @@
 
 Droidmony-NEXT（基于 [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony)）可以在Android手机上启动HUAWEI原版的HarmonyOS 7。程序直接在手机的CPU上运行，内核的工作由运行时承担。除了Pura 70 Pro+的HarmonyOS，也可以运行MateBook Pro的桌面版HarmonyOS。
 
-> **仍在开发中。** 部分功能还无法使用，显示也存在一些问题。目前支持搭载 Snapdragon 芯片与新一代 Mali / Immortalis GPU（含联发科天玑 9000~9500 系列，见 [docs/mali.md](docs/mali.md)）的手机。本发行版采用独立包名 `com.harmory.kun`，可与上游 `moe.n4tsu.ash` 共存安装。
+> **仍在开发中。** 部分功能还无法使用，显示也存在一些问题。支持搭载Snapdragon（Adreno）与新一代Arm Mali / Immortalis CSF GPU（如联发科天玑 9000–9500）的手机。在小米15T Pro（天玑 9400+，Immortalis-G925）上可以启动，并正常显示锁屏、桌面和设置；其他机型的实测与适用情况见 [docs/mali.md](docs/mali.md)。本发行版采用独立包名 `com.harmory.kun`，可与上游 `moe.n4tsu.ash` 共存安装。
 
 ## 功能
 
 - **多个容器。** 手机版和桌面版HarmonyOS可以并存，应用和数据各自独立。
 - **GPU渲染。** 画面、玻璃效果和WebGL都由手机的GPU绘制，并支持120 Hz屏幕。
 - **声音和相机。** HarmonyOS可以使用Android的扬声器、麦克风和相机。
-- **与Android同步。** 网络、SIM卡状态、电量、时间和时区会随Android变化。
-- **免 AppGallery 全能侧载 `.hap`。** 支持本地多选、导入目录批量直推（`tools/sideload_push.py`）与局域网浏览器隔空上传，自动签名并提供安装前权限预览与 ACL 开关。
+- **与Android同步。** 网络、SIM卡状态、电量、屏幕亮度、时间和时区会随Android变化。
+- **免 AppGallery 全能侧载 `.hap`。** 未签名的包也可以安装，Droidmony会在手机上为它签名。支持本地多选、导入目录批量直推（`tools/sideload_push.py`）与局域网浏览器隔空上传，并提供安装前权限预览与 ACL 开关。
 - **文件直通手机「文件管理」。** 容器内下载和文档实时双向映射到手机 `Download/HarmonyOS/` 目录，并内置系统级 `DocumentsProvider` 兜底访问。
 - **本地固件包自动发现与迁移。** 自动查询并复用本地 7–12 GB 鸿蒙固件 zip，支持断点续传，重装或升级无需重复下载。
 - **编辑系统。** 可以更改型号和序列号，打开root Shell、日志以及HUAWEI原装的恢复模式。
@@ -36,11 +36,11 @@ Droidmony-NEXT（基于 [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony
 
 以下是接下来想要实现的内容，没有固定的先后顺序，也欢迎参与。
 
-- **Adreno 与新一代 Mali 以外的 GPU。** 搭载 Xclipse、PowerVR 以及旧款 Job Manager 架构 Mali（如 G57/G68/G77/G78）的手机暂无法直接运行。
+- **Adreno 与 CSF 架构 Mali 以外的 GPU。** 搭载 Xclipse、PowerVR 的手机暂无法运行；旧款 Job Manager 架构 Mali（如 G57/G68/G77/G78）缺少 `drivers/kbase.h` 依赖的 CSF 队列，也不支持（[列表](docs/mali.md)）。
 - **从AppGallery下载应用。** 它要求提供只有HUAWEI真机才有的证书，因此无法使用。HUAWEI ID可以登录，应用可以通过Droidmony安装 `.hap` 文件。
 - **通话和短信。** 可以显示SIM卡状态，但无法在HarmonyOS中打电话或收发短信。
 - **蓝牙、NFC和定位。**
-- **运动传感器、振动和指纹识别。**
+- **指纹识别。** 运动传感器和振动已通过桥接接入Android。
 - **USB。** HarmonyOS无法识别连接到USB接口的设备，只有键盘和鼠标可以通过Android使用。调试只能通过Wi-Fi进行，且尚未充分测试。
 - **休眠时的闹钟。** HarmonyOS无法唤醒休眠中的Android。
 - **在HarmonyOS中更新系统。** 尚未确认能否正常更新。
@@ -53,7 +53,7 @@ Droidmony-NEXT（基于 [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony
 
 HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android内核没有的功能，以及应用无权使用的系统调用，都由Droidmony的运行时代为处理。
 
-图形部分使用 Mesa 的 Turnip 驱动（Adreno）或 PanVK 驱动（Mali / Immortalis），加上为 HarmonyOS 编写的适配层，交给手机的 GPU 绘制。画面、触摸、声音、视频、相机、Wi-Fi 和 SIM 卡通过专用驱动与 Android 连接。
+图形部分使用Mesa的Turnip驱动（Adreno）或PanVK驱动（Mali / Immortalis CSF），加上为HarmonyOS编写的适配层，交给手机的GPU绘制。画面、触摸、声音、视频、相机、Wi-Fi和SIM卡通过专用驱动与Android连接。
 
 详情请参阅[docs/how-it-works.md](docs/how-it-works.md)（英文）。
 
@@ -83,3 +83,5 @@ Droidmony是独立项目，与Huawei和Google没有关联。HarmonyOS、HUAWEI�
 ## 致谢
 
 Droidmony-NEXT 基于 NarYuki 的 [Droidmony](https://github.com/NarYuki/Droidmony) 开发，原项目灵感来自 [iDroid](https://github.com/tiann/iDroid)，在此向所有原作者致以衷心感谢。
+
+Mali GPU 的移植由 [adamk324](https://github.com/adamk324) 完成，基于 Mesa 的 PanVK 以及 [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android) 针对 Arm 内核驱动的补丁。

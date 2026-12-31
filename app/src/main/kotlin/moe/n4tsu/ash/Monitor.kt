@@ -66,7 +66,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
     }
     /** Why this start cannot succeed, as soon as the system says so; null as long as it can. */
     @Synchronized fun fault(): Fault? { val now = SystemClock.elapsedRealtime(); if (phase != Stage.INIT || start.up || start.fault != null || now - looked < 400) return start.fault; looked = now
-        val t = more(kmsg, read); read += t.length; start.feed(t); val m = pumpMesa(); if (m.isNotEmpty()) start.driver(m); if (!Limits.gpu) start.without("no /dev/kgsl-3d0 or CSF /dev/mali0 (${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL})"); return start.fault }
+        val t = more(kmsg, read); read += t.length; start.feed(t); val m = pumpMesa(); if (m.isNotEmpty()) start.driver(m); if (!Limits.gpu) start.without("/dev/kgsl-3d0, /dev/mali0: no such device (${android.os.Build.SOC_MANUFACTURER} ${android.os.Build.SOC_MODEL})"); return start.fault }
     /** The same after init has ended by itself; `code`: 42 and 43 are HarmonyOS' own wish to restart and to switch off. */
     @Synchronized fun over(code: Int): Fault? { while (true) { val t = more(kmsg, read); if (t.isEmpty()) break; read += t.length; start.feed(t) }; val m = pumpMesa(true); if (m.isNotEmpty()) start.driver(m); start.over(code, code == 42 || code == 43, listOf("init.log", "rt.log").flatMap { n -> Store.read(File(run, n)).lines().filter { it.isNotBlank() }.takeLast(4) }); return start.fault }
     @Synchronized private fun load() = start.load
@@ -143,18 +143,26 @@ class Monitor(private val c: Context, private val id: String, private val frames
         } catch (_: Exception) {
         }
     }
-    /** 发现同 UID 容器内核心渲染线程（render_service / RSUniRenderThread / CompThread_0 / composer_host）提交给 Android ADPF 提频会话。 */
+    /** 发现同 UID 容器内核心渲染线程与第三方应用高活跃 UI/GPU 线程（ArkUI/ArkWeb/GPUProcess 等），提交给 Android ADPF 提频会话。 */
     private fun updateAdpfThreads() {
         try {
+            val all = File("/proc").list() ?: emptyArray()
+            val appPids = ArrayList<Int>(4)
             if (rsPid <= 0 || !readHead("/proc/$rsPid/cmdline").contains("render_service")) {
                 rsPid = -1; compPid = -1
-                for (p in File("/proc").list() ?: emptyArray()) {
-                    if (p.isEmpty() || !p[0].isDigit()) continue
-                    val cmd = readHead("/proc/$p/cmdline")
-                    if (!cmd.startsWith("msh\u0000")) continue
-                    if (rsPid < 0 && cmd.contains("/render_service")) rsPid = p.toInt()
-                    else if (compPid < 0 && cmd.contains("composer_host")) compPid = p.toInt()
-                    if (rsPid > 0 && compPid > 0) break
+            }
+            for (p in all) {
+                if (p.isEmpty() || !p[0].isDigit()) continue
+                val cmd = readHead("/proc/$p/cmdline")
+                if (!cmd.startsWith("msh\u0000")) continue
+                val pid = p.toInt()
+                when {
+                    cmd.contains("/render_service") -> rsPid = pid
+                    cmd.contains("composer_host") -> compPid = pid
+                    // 仅纳入第三方应用主进程或 ArkWeb 渲染/GPU 进程（appspawn 衍生进程一般含包名或 nweb/render）
+                    cmd.contains("com.") || cmd.contains("nweb") || cmd.contains("web_render") -> {
+                        if (appPids.size < 4) appPids += pid
+                    }
                 }
             }
             val tids = ArrayList<Int>(10)
@@ -166,11 +174,24 @@ class Monitor(private val c: Context, private val id: String, private val frames
                     val nm = readHead("/proc/$rsPid/task/$t/comm").trim()
                     if (nm.startsWith("RSUniRender") || nm.startsWith("CompThread") || nm.startsWith("RSHardware") || nm.startsWith("VSyncGen")) {
                         tids += tid
-                        if (tids.size >= 8) break
+                        if (tids.size >= 6) break
                     }
                 }
             }
-            if (compPid > 0 && tids.size < 10) tids += compPid
+            if (compPid > 0 && tids.size < 7) tids += compPid
+            // 动态补充前台第三方应用与 ArkWeb 的关键渲染/合成线程（上限 10）
+            for (apid in appPids) {
+                if (tids.size >= 10) break
+                for (t in File("/proc/$apid/task").list() ?: emptyArray()) {
+                    val tid = t.toIntOrNull() ?: continue
+                    val nm = readHead("/proc/$apid/task/$t/comm").trim()
+                    if (nm.startsWith("RSClient") || nm.startsWith("RenderThread") || nm.startsWith("CrRendererMain") ||
+                        nm.startsWith("VizCompositor") || nm.startsWith("CrGpuMain") || nm.startsWith("mali-cmar")) {
+                        if (tid !in tids) tids += tid
+                        if (tids.size >= 10) break
+                    }
+                }
+            }
             if (tids.isNotEmpty()) Main.hintThreads(tids.toIntArray())
         } catch (_: Exception) {
         }

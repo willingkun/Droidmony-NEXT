@@ -14,7 +14,7 @@ import droidmony.Settings
 import kotlinx.coroutines.*
 
 /** The second tab: what belongs to Droidmony and not to one container. */
-@Composable fun SettingsPage(open: (String) -> Unit) { val c = LocalContext.current; val l = LocalLive.current; var s by remember { mutableStateOf(Store.app(c)) }; val home = androidx.activity.compose.LocalActivity.current as? Home; val g = rememberLeave(); val v = remember { c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "" }
+@Composable fun SettingsPage(open: (String) -> Unit) { val c = LocalContext.current; val l = LocalLive.current; val s = l.app; val home = androidx.activity.compose.LocalActivity.current as? Home; val g = rememberLeave(); val v = remember { c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "" }
     val sizes by produceState(emptyMap<String, Long>(), l.devices.map { it.id }) { val m = LinkedHashMap<String, Long>(); for (d in l.devices) { m[d.id] = withContext(Dispatchers.IO) { Installer.size(c, Store.folder(c, d.id)) }; value = LinkedHashMap(m) } }
     val own = remember { Limits.maker(c) }; val yes = allowed(true); val no = allowed(false)
     val localScan by produceState<ScanResult?>(null, g.files) { value = withContext(Dispatchers.IO) { LocalPackages.scan(c, autoMigrate = false) } }
@@ -22,10 +22,11 @@ import kotlinx.coroutines.*
         Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.primaryContainer) { Box(Modifier.padding(20.dp)) { Head("Droidmony-NEXT", t(R.string.version_settings, v), { Logo(60.dp) }) } }
         val scope = rememberCoroutineScope(); val new = l.updates.firstOrNull(); Group(t(R.string.update_droidmony)) {
             tap(R.drawable.ic_download, if (new != null) l.t(R.string.droidmony_is_available, new.version) else l.t(R.string.check_for_updates), if (new != null) l.t(R.string.see_what_is_new) else when (l.asked) { Live.Asked.NOT -> null; Live.Asked.BUSY -> l.t(R.string.asking_github); Live.Asked.DONE -> l.t(R.string.this_is_the_newest_version); Live.Asked.FAILED -> l.t(R.string.github_could_not_be_reached) }, enabled = l.asked != Live.Asked.BUSY, end = if (l.asked == Live.Asked.BUSY) ({ Busy() }) else null) { if (new != null) l.news = true else scope.launch { l.check(true) } }
-            switch(R.drawable.ic_refresh, l.t(R.string.check_when_the_app_starts), null, s.on(Settings.CHECK)) { Store.app(c, Settings.CHECK, if (it) "1" else "0"); s = Store.app(c) } }
-        Group(t(R.string.start)) { switch(R.drawable.ic_play_arrow, t(R.string.start_the_last_container_with), null, s.on(Settings.AUTOSTART)) { Store.app(c, Settings.AUTOSTART, if (it) "1" else "0"); s = Store.app(c) } }
+            switch(R.drawable.ic_refresh, l.t(R.string.check_when_the_app_starts), null, s.on(Settings.CHECK)) { l.setApp(Settings.CHECK, if (it) "1" else "0") } }
+        Group(t(R.string.start)) { switch(R.drawable.ic_play_arrow, t(R.string.start_the_last_container_with), null, s.on(Settings.AUTOSTART)) { l.setApp(Settings.AUTOSTART, if (it) "1" else "0") } }
         Group(t(R.string.menu_over_harmonyos), t(R.string.if_three_fingers_already_do_settings)) {
-            choice(R.drawable.ic_menu, t(R.string.open_it_with), listOf("swipe" to l.t(R.string.n_3_fingers), "button" to l.t(R.string.button), "both" to l.t(R.string.both)), s[Settings.MENU]) { Store.app(c, Settings.MENU, it); s = Store.app(c) } }
+            choice(R.drawable.ic_menu, t(R.string.open_it_with), listOf("swipe" to l.t(R.string.n_3_fingers), "button" to l.t(R.string.button), "both" to l.t(R.string.both)), s[Settings.MENU]) { l.setApp(Settings.MENU, it) } }
+        Group { switch(R.drawable.ic_picture_in_picture, l.t(R.string.picture_in_picture), null, s.on(Settings.PIP)) { l.setApp(Settings.PIP, if (it) "1" else "0") } }
         Group(t(R.string.storage)) { for (d in l.devices) info(when { d.pc -> R.drawable.ic_laptop_mac; d.tablet -> R.drawable.ic_tablet; else -> R.drawable.ic_phone_android }, d.name, sizes[d.id]?.let { Meter.size(it) } ?: "…")
             val pkgs = localScan?.packages; val pkgSummary = when { pkgs == null -> "…"; pkgs.isEmpty() -> l.t(R.string.local_packages_none); else -> l.t(R.string.local_packages_summary, pkgs.size, Meter.size(pkgs.sumOf { it.size })) }
             tap(R.drawable.ic_folder, l.t(R.string.local_firmware_packages), pkgSummary, end = { Sign(R.drawable.ic_expand_more, null, Modifier.turned(), MaterialTheme.colorScheme.onSurfaceVariant) }) { open("packages") }

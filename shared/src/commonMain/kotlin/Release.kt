@@ -1,7 +1,7 @@
 package droidmony
 
 /**
- * What is new in a version, as docs/notes/VERSION.md says it (the form: docs/releasing.md; tools/notes.py checks it). The same text stands on GitHub's page of the release and is shown by the app, each in its own language.
+ * What is new in a version, as docs/notes/VERSION.md says it (the form: docs/releasing.md; tools/notes.py checks it). The app reads it from GitHub's page of the release and shows it in the user's language, or in English if the page does not have that one. Parts under other headings, the contributors for example, are left out.
  * `intro`: the lines before the first heading; the whole text if it has not this form.
  */
 class Notes(val intro: String, val parts: List<Pair<Kind, List<String>>>) {

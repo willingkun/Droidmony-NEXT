@@ -172,8 +172,9 @@ static void proc_end(Proc*p){
     for(Death*x=p->told,*nx;x;x=nx){ nx=x->next; adel(x); } p->told=0; p->used=false; }
 static void unpin(Proc*p){ if(!--p->pins&&p->dead)proc_end(p); }
 
+void net_died_locked(u32 pid);
 // a process is gone: its services are dead, its callers get an answer, its references go back
-void binder_died(u32 pid){ lock(A->l); for(int i=0;i<MAXPROC;i++){ Proc*p=&A->proc[i]; if(!p->used||p->dead||p->pid!=pid)continue; p->dead=true;
+void binder_died(u32 pid){ lock(A->l); net_died_locked(pid); for(int i=0;i<MAXPROC;i++){ Proc*p=&A->proc[i]; if(!p->used||p->dead||p->pid!=pid)continue; p->dead=true;
     for(int k=0;k<8192;k++)for(Node*n=A->nh[k],*nx;n;n=nx){ nx=n->nx; if(n->p!=p)continue; if(n->w.n)qdel(&n->w); while(!n->async.empty()){ Txn*t=(Txn*)n->async.h.n; qdel(&t->w); adel(t); } for(Ref*r=n->refs;r;r=r->pn)if(r->death&&!r->death->w.n){ qadd(r->p->todo,&r->death->w); wake_proc(r->p); } if(A->mgr[p->ctx]==n)A->mgr[p->ctx]=0; Node**h=&A->nh[k]; while(*h!=n)h=&(*h)->nx; *h=n->nx; n->p=0; if(!n->refs&&n->strong<=0)adel(n); }
     while(!p->todo.empty()){ Work*w=p->todo.h.n; qdel(w); if(w->type==W_TXN){ Txn*t=(Txn*)w; if(t->need)reply_dead(t,BR_DEAD_REPLY); if(t->b)t->b->t=0; adel(t); } }
     for(auto&hd:p->th)for(Thread*t=hd,*nx;t;t=nx){ nx=t->nx; while(!t->todo.empty()){ Work*w=t->todo.h.n; qdel(w); if(w->type==W_TXN){ Txn*x=(Txn*)w; if(x->need)reply_dead(x,BR_DEAD_REPLY); if(x->b)x->b->t=0; adel(x); } } for(Txn*x=t->stack;x;){ Txn*y; if(x->tot==t){ y=x->tparent; if(x->from)reply_dead(x,BR_DEAD_REPLY); if(x->b)x->b->t=0; adel(x); } else { y=x->fparent; x->from=0; } x=y; } adel(t); }
@@ -208,5 +209,6 @@ bool binder_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){ u32 ty=cmd>>8&255; if((ty=='A'|
   case 5: p->maxth=*(int*)arg; return true; case 7: case 13:{ Obj o={}; if((cmd&255)==13)memcpy(&o,(void*)arg,24); lock(A->l); if(A->mgr[c])r=-16; else { Node*n=node_get(p,o.h,o.cookie,o.flags,true); n->strong++; n->told=n->toldw=true; n->secctx=o.flags&0x1000; A->mgr[c]=n; } unlock(A->l); return true; }
   case 8:{ u64 tp=tls(); TCache&tc=l->tc[tslot(tp)]; if(__atomic_load_n(&tc.tp,__ATOMIC_ACQUIRE)==tp)__atomic_store_n(&tc.th[c],(Thread*)0,__ATOMIC_RELEASE); lock(A->l); { Thread**h=&p->th[(th->tp>>12^th->tp>>6)&63]; if(!th->stack&&th->todo.empty()){ while(*h!=th)h=&(*h)->nx; *h=th->nx; if(th->done.n)qdel(&th->done); adel(th); } } unlock(A->l); return true; } case 9: *(int*)arg=8; return true; case 3: case 6: case 16: return true;
   case 30: *(u64*)arg=5; return true; case 31: case 32:{ u64*o=(u64*)arg; o[0]=th->token; o[1]=th->ftoken; o[2]=o[3]=0; if((cmd&255)==32)o[4]=th->rpid; return true; } case 33: return true; case 14: case 15:{ if((cmd&255)==15&&(cmd>>16&0x3fff)==8)((u32*)arg)[1]=1; return true; } }
+  if(ctx_real((int)fd)<0)return false;   // ctx_of() skips fstat when only one binder context is open; non-binder fds using magic 'b' must pass through to the kernel
   static u32 seen[8]; bool logged=false; for(auto&s:seen){ u32 v=__atomic_load_n(&s,__ATOMIC_RELAXED); if(v==cmd){ logged=true; break; } if(!v&&__atomic_compare_exchange_n(&s,&v,cmd,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED))break; }
   if(!logged)say("msh binder: ioctl %x\n",(u64)cmd); r=-EINVAL; return true; }

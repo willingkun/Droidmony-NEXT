@@ -5,7 +5,8 @@ object Graphics {
     /**
      * 按 SoC 与驱动节点返回环境变量：
      * - Google Tensor G3 / G4（Mali-G715 kbase）：每条子队列独占队列组，规避多子队列超时（上游 #46 / Issue #3 缓解）。
-     * - 麒麟 8000 等 Mali CSF 设备如后续需实验性 dma-buf 导入参数，可通过 extraEnv 透传。
+     * - 天玑 9500 / 9600 / 9600M（MT6993，Mali-G1-Ultra v14）：PanVK 已对 arch v14 默认关闭 TILER_IR，无需额外注入；天玑 9600 Pro（MT6995，v15 Magni）待上游支持。
+     * - 麒麟 8000 等 Mali CSF 设备如需实验性参数，可通过 extraEnv 透传。
      * - Adreno 740 等 Turnip 设备按 Android 驱动提示开关 UBWC flag hint。
      */
     fun environment(

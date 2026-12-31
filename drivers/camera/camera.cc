@@ -51,7 +51,7 @@ static void ability(const CamInfo&c,Meta&m){ m.bytes(T_POSITION,c.front?0:1); m.
   bool uhd=false; for(int i=0;i<c.nsize;i++)uhd|=c.size[i][0]==3840; int*x=(int*)malloc(65536),k=0; auto one=[&](int f,const int*s,int lo){ int q[7]={f,s[0],s[1],30,lo,30,-1}; memcpy(x+k,q,sizeof q); k+=7; };
   int zoom[3*MODES]; for(int i=0;i<MODES;i++){ int mode=modes[i]; zoom[3*i]=mode; zoom[3*i+1]=(int)(c.zmin*100+.5f); zoom[3*i+2]=(int)(far(c)*100+.5f); x[k++]=mode; x[k++]=0; for(auto&s:see)one(3,s,15); if(mode==2||mode==12)for(auto&s:see)one(7,s,15); x[k++]=-1; x[k++]=1; for(auto&s:film)if(s[0]<3840||uhd)one(3,s,30); if(mode==2||mode==12)for(auto&s:film)if(s[0]<3840)one(7,s,30); x[k++]=-1; x[k++]=2; for(auto&s:shot)one(5,s,1); for(auto&s:shot)one(3,s,1); x[k++]=-1; x[k++]=-1; } m.add(0x30000002,1,x,(u32)k); m.add(0x10050004,1,zoom,3*MODES); free(x); m.end(); } // 3: YCRCB_420_SP, 5: JPEG, 7: YCRCB_P010
 // ---- calls back to the camera service ----
-static const char*D_HOSTCB="ohos.hdi.camera.v1_0.ICameraHostCallback",*D_DEVCB="ohos.hdi.camera.v1_0.ICameraDeviceCallback",*D_OPCB="ohos.hdi.camera.v1_0.IStreamOperatorCallback",*D_OPCB3="ohos.hdi.camera.v1_3.IStreamOperatorCallback"; static pthread_mutex_t names=PTHREAD_MUTEX_INITIALIZER;
+static const char*D_HOSTCB="ohos.hdi.camera.v1_0.ICameraHostCallback",*D_HOSTCB2="ohos.hdi.camera.v1_2.ICameraHostCallback",*D_DEVCB="ohos.hdi.camera.v1_0.ICameraDeviceCallback",*D_OPCB="ohos.hdi.camera.v1_0.IStreamOperatorCallback",*D_OPCB3="ohos.hdi.camera.v1_3.IStreamOperatorCallback"; static pthread_mutex_t names=PTHREAD_MUTEX_INITIALIZER;
 struct Call { Sbuf*b; Remote*r; Call(Remote*to,const char*as=nullptr,const char*back=nullptr):b(nullptr),r(to){ if(!r||!(b=HdfSbufTypedObtain(1)))return; pthread_mutex_lock(&names); if(as)HdfRemoteServiceSetInterfaceDesc(r,as); HdfRemoteServiceWriteInterfaceToken(r,b); if(as)HdfRemoteServiceSetInterfaceDesc(r,back); pthread_mutex_unlock(&names); } void send(int code){ if(b){ if(int e=r->calls->async(r,code,b,nullptr))LOG(5,"callback %{public}d: %{public}d",code,e); HdfSbufRecycle(b); b=nullptr; } } }; // 1: a parcel for the binder
 struct Peer { Remote*r=nullptr; void take(Sbuf*d,const char*desc){ if(r)HdfRemoteServiceRecycle(r); r=HdfSbufReadRemoteService(d); if(r)HdfRemoteServiceSetInterfaceDesc(r,desc); } };
 // ---- one open camera ----
@@ -161,14 +161,21 @@ static int operate(void*,int code,Sbuf*d,Sbuf*r){ if(!HdfRemoteServiceCheckInter
     case 8:{ int cap=0,v[8],turn=K.c->turn,quality=95; HdfSbufReadInt32(d,&cap); int c=numbers(d,v,8); const u8*p=bytes(d,n); u32 sh=0,go=0; HdfSbufReadUint32(d,&sh); HdfSbufReadUint32(d,&go); settings(p,n,&turn,&quality); if(quality<3)quality=quality==0?96:quality==1?90:80; LOG(4,"capture %{public}d: %{public}d streams, %{public}s",cap,c,go?"running":"once"); int still=0,raw=0; { Hold q(K.l); for(int i=0;i<c;i++){ Stream*t=stream(v[i]); if(!t)return -3; if(t->still){ still=t->id; raw=t->enc!=3; if(K.nshot<4)K.shot[K.nshot++]={cap,t->id,++K.shots,sh!=0,turn}; else return -1; } else { t->cap=cap; t->frames=0; } } } started(cap,v,(u32)c); if(still)tell(C_SHOT,raw,0,0,turn,quality,K.shots); return 0; }
     case 9:{ int cap=0,v[12],c=0; HdfSbufReadInt32(d,&cap); { Hold q(K.l); for(auto&t:K.st)if(t.used&&t.cap==cap){ v[2*c]=t.id; v[2*c+1]=t.frames; c++; t.cap=-1; } } LOG(4,"capture %{public}d ends",cap); if(c)ended(cap,v,(u32)c); return 0; } }
   LOG(5,"stream call %{public}d is not known",code); return -4; }
-static Dev*parent; static Peer hostcb;
+static Dev*parent; static Peer hostcb; static bool hostcb_v12;
+static int torch(const char*id,float level){ if(!ncam)list(); CamInfo*i=nullptr; if(id){ i=cam_named(id); if(!i)return -3; if(!i->flash)return -4; } else { for(int k=0;k<ncam;k++)if(!cams[k].front&&cams[k].flash){ i=&cams[k]; break; } if(!i)for(int k=0;k<ncam;k++)if(cams[k].flash){ i=&cams[k]; break; } if(!i)return -4; }
+  int s=cam_connect(); if(s<0)return -5; CMsg q,a; memset(&q,0,sizeof q); memset(&a,0,sizeof a); q.op=C_TORCH; q.cam=i?(u32)i->id:0; q.what=i?1:0; q.f[0]=level; ssize_t r=cam_ask(s,q,&a,sizeof a,nullptr); close(s); if(r!=(ssize_t)sizeof a||a.err){ LOG(5,"flashlight failed: %{public}d",r==(ssize_t)sizeof a?a.err:-1); return r==(ssize_t)sizeof a&&a.err==-4?-4:-5; }
+  char cid[16]; if(id)snprintf(cid,sizeof cid,"%s",id); else cam_name((int)(i-cams),cid); LOG(4,"flashlight %{public}s: %{public}d (%{public}d/100)",cid,level>0?1:0,(int)(level*100+.5f));
+  if(hostcb.r){ u64 st=level>0?1:0; Call c1(hostcb.r); if(c1.b){ HdfSbufWriteString(c1.b,cid); HdfSbufWriteUint64(c1.b,st); c1.send(2); } if(hostcb_v12){ Call c2(hostcb.r,D_HOSTCB2,D_HOSTCB); if(c2.b){ HdfSbufWriteUint64(c2.b,st); c2.send(4); } } }
+  return 0; }
 static int host(Client*c,int code,Sbuf*d,Sbuf*r){ if(!c||(!HdfDeviceObjectCheckInterfaceDesc(c->device,d)&&code<6))return -3; bool ours=c->device!=parent; Hold k(kl); switch(code){ case 0: return version(r);
-    case 1: case 10: if(ours)hostcb.take(d,D_HOSTCB); return 0;
+    case 1: case 10: if(ours){ hostcb.take(d,D_HOSTCB); hostcb_v12=code==10; } return 0;
     case 2:{ if(ours)list(); int n=ours?ncam:0; HdfSbufWriteUint32(r,(u32)n); for(int i=0;i<n;i++){ char s[16]; cam_name(i,s); HdfSbufWriteString(r,s); } return 0; }
     case 3:{ u32 sized=0; HdfSbufReadUint32(d,&sized); const char*id=HdfSbufReadString(d); CamInfo*i=ours?cam_named(id):nullptr; if(!i){ LOG(5,"no camera %{public}s (%{public}d)",id?id:"?",ours); return -3; } Meta*m=new Meta; ability(*i,*m); HdfSbufWriteUint32(r,m->n); HdfSbufWriteUnpadBuffer(r,m->b,m->n); delete m; return 0; }
     case 7: case 9: case 12: case 13: return 0; // open one in advance: not needed; phone folded or not
     case 4: case 6: case 8: case 14:{ const char*id=HdfSbufReadString(d); CamInfo*i=ours?cam_named(id):nullptr; if(!i)return -3; LOG(4,"camera %{public}s opened",id); shut(); K.dev.take(d,D_DEVCB); K.zoom=1; K.c=i; return hand(devsvc,r)?0:-6; }
-    case 5: case 11: case 15: case 16: return -4; }
+    case 5:{ const char*id=HdfSbufReadString(d); u32 on=0; if(!id||!HdfSbufReadUint32(d,&on))return -3; return ours?torch(id,on?1.f:0.f):-4; }
+    case 11:{ u32 raw=0; if(!HdfSbufReadUint32(d,&raw))return -3; float lv=0; memcpy(&lv,&raw,4); return ours?torch(nullptr,lv):-4; }
+    case 15: case 16: return -4; }
   LOG(5,"host call %{public}d is not known",code); return -4; }
 static Ios ios[2];
 static int bind(Dev*d){ if(!parent)parent=d; Ios&i=ios[d!=parent]; i.dispatch=host; i.open=nullptr; i.release=nullptr; d->service=&i; return HdfDeviceObjectSetInterfaceDesc(d,"ohos.hdi.camera.v1_0.ICameraHost"); }

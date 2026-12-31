@@ -18,15 +18,15 @@
 
 Droidmony-NEXT (based on [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony)) starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs run directly on the phone's CPU, and its runtime takes the kernel's place. Besides the HarmonyOS of the Pura 70 Pro+, it also runs the desktop one of the MateBook Pro.
 
-> **Work in progress.** Expect rough edges. Supports Qualcomm Snapdragon (Adreno) and newer Arm Mali / Immortalis CSF GPUs (such as MediaTek Dimensity 9000–9500). Uses package name `com.harmory.kun` and installs side by side with upstream `moe.n4tsu.ash`.
+> **Work in progress.** Expect rough edges. Supports Qualcomm Snapdragon (Adreno) and Arm Mali / Immortalis CSF GPUs (such as MediaTek Dimensity 9000–9500). On a Xiaomi 15T Pro (Dimensity 9400+, Immortalis-G925) it starts, and the lock screen, home screen and settings are drawn right; for other phones, see [which Mali GPUs have been tried and may work, with pictures](docs/mali.md). Uses package name `com.harmory.kun` and installs side by side with upstream `moe.n4tsu.ash`.
 
 ## What it can do
 
 - **Several containers.** Keep the phone's and the desktop's HarmonyOS side by side, each with its own apps and data.
 - **GPU graphics.** The interface, its glass effects and WebGL are drawn by the phone's GPU, on 120 Hz screens too.
 - **Sound and cameras.** HarmonyOS uses the phone's speaker, microphone and cameras.
-- **In step with your phone.** Network, SIM status, battery, clock and time zone follow Android.
-- **Install `.hap` apps without AppGallery.** Multi-file SAF import, private drop-folder batch import (`tools/sideload_push.py`), and temporary LAN browser upload with pre-install permission inspection and optional ACL signing.
+- **In step with your phone.** Network, SIM status, battery, screen brightness, clock and time zone follow Android.
+- **Install `.hap` apps without AppGallery.** Unsigned ones too: Droidmony signs them on the phone. Multi-file SAF import, private drop-folder batch import (`tools/sideload_push.py`), and temporary LAN browser upload with pre-install permission inspection and optional ACL signing.
 - **File Manager bridge.** Container downloads and documents sync automatically to your phone's `Download/HarmonyOS/` folder, plus a built-in `DocumentsProvider` fallback.
 - **Reusable local firmware cache.** Auto-discovers and migrates 7–12 GB HarmonyOS firmware zips across reinstalls without re-downloading.
 - **Change what is inside.** Edit the model and serial number, open a root shell, read the logs, or start HUAWEI's own recovery.
@@ -36,11 +36,11 @@ Droidmony-NEXT (based on [NarYuki/Droidmony](https://github.com/NarYuki/Droidmon
 
 These are the next things to work on, in no fixed order. Help is welcome.
 
-- **Legacy Mali (Job Manager), Xclipse and PowerVR GPUs.** PanVK in Droidmony relies on Arm Mali CSF KCPU sync queues (Mali-G310/G610/G710 and newer). Older Job Manager Mali (G78/G77/G68/G57 and earlier), Samsung Xclipse and PowerVR GPUs are not supported yet.
+- **GPUs other than Adreno and Mali CSF.** Phones with Xclipse or PowerVR cannot run HarmonyOS yet, nor can older Job Manager Mali GPUs such as G57, G68, G77 and G78 that lack the CSF queues `drivers/kbase.h` relies on ([the list](docs/mali.md)).
 - **Downloads from AppGallery.** It asks for a certificate that only HUAWEI's own devices carry. Signing in with a HUAWEI ID works, and `.hap` files can be installed from Droidmony.
 - **Calls and SMS.** The SIM's status is shown, but HarmonyOS cannot use it to call or text.
 - **Bluetooth, NFC and location.**
-- **Motion sensors, vibration and fingerprint.**
+- **Fingerprint.** Motion sensors and vibration work through bridges to Android.
 - **USB.** HarmonyOS does not see devices on the USB port; only keyboards and mice are passed on by Android. Debugging works over Wi-Fi only, and has not been tried in full.
 - **Alarms while the phone sleeps.** HarmonyOS cannot wake Android.
 - **System updates from inside HarmonyOS.** They have not been confirmed to work.
@@ -83,3 +83,5 @@ The Android robot is reproduced or modified from work created and shared by Goog
 ## Acknowledgements
 
 Droidmony-NEXT is based on [Droidmony](https://github.com/NarYuki/Droidmony) by NarYuki, which was inspired by [iDroid](https://github.com/tiann/iDroid). Our heartfelt thanks to their authors.
+
+The port to Mali GPUs is by [adamk324](https://github.com/adamk324). It builds on Mesa's PanVK and on the patches of [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android) for Arm's kernel driver.

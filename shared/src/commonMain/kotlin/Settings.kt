@@ -59,9 +59,11 @@ class Settings(text: String = "") {
         const val ORIENT = "display.orient"
         /** HarmonyOS' own log is written to a file all the time (Journal.kt). */
         const val JOURNAL = "log.all"
+        /** Keep the original signature of signed HAP packages when installation fails instead of re-signing. */
+        const val KEEP_SIG = "hap.keep_sig"
         const val NET = "net.mode"; const val WIFI = "net.wifi"
         // of the app itself
-        const val LAST = "last"; const val AUTOSTART = "start.auto"; const val SETUP = "setup"
+        const val LAST = "last"; const val AUTOSTART = "start.auto"; const val SETUP = "setup"; const val PIP = "pip"
         /** What opens the menu over HarmonyOS: "swipe" (three fingers), "button" (on the screen), "both". */
         const val MENU = "menu"
         /** Whether GitHub is asked for a new Droidmony at the start; the version the user has put off, and the last one a notification told of. */
@@ -72,12 +74,14 @@ class Settings(text: String = "") {
         const val SHARE_FILES = "files.share"
         /** ArkWeb 网页引擎渲染后端："auto"（Mali 自动启用 Vulkan，规避 EGL Context lost）、"on"（强制 Vulkan）、"off"（保持原生 EGL）。 */
         const val WEB_VULKAN = "web.vulkan"
+        /** 是否自动启用开发者模式与无线调试（TCP），以便轻启/HAP STORE 等商店直装；首次连接仍需用户授权。 */
+        const val WIRELESS_DEBUG = "hdc.tcp"
 
         val DEFAULTS = mapOf(
-            KIND to "phone", AWAKE to "1", CAMERA to "1", MIC to "1", LOOK to "natural", STRENGTH to "100", SIZE to "600", FULL to "1", VOLUME to "1",
-            OVERLAY to "0", GLASS to "0", HDR to "0", PERF to "balanced", REFRESH to "auto", SCALE to "auto", ORIENT to "auto",
-            JOURNAL to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
-            WEB_VULKAN to "auto",
+            KIND to "phone", AWAKE to "1", CAMERA to "1", MIC to "1", LOOK to "natural", STRENGTH to "100", SIZE to "auto", FULL to "1", VOLUME to "1",
+            OVERLAY to "0", PIP to "0", GLASS to "0", HDR to "0", PERF to "balanced", REFRESH to "auto", SCALE to "auto", ORIENT to "auto",
+            JOURNAL to "0", KEEP_SIG to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
+            WEB_VULKAN to "auto", WIRELESS_DEBUG to "1",
         )
     }
 }

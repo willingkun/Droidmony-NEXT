@@ -22,7 +22,10 @@ names libutils.z.so _ZN4OHOS7RefBaseC2Ev _ZN4OHOS7RefBase12IncStrongRefEPKv
 driver() { $F -DSYSTEM_NEW -fno-sized-deallocation -c drivers/$1.cc -o $T/${1##*/}.o; $L -soname ${2##*/} --no-undefined $T/${1##*/}.o $T/libhilog.so $T/libc++.so $S/lib/libc.so -o $O/$2; }
 driver display/gralloc passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
 driver display/composer libdisplay_composer_vdi_impl.z.so
+$F -c drivers/display/motion.cc -o $T/motion.o; $L -soname libmsh_rotation.z.so --no-undefined $T/motion.o $S/lib/libc.so -o build/libmsh_rotation.z.so
 driver audio/audio libaudio_primary_impl.z.so
+driver vibrator/vibrator libhdi_vibrator_impl.z.so
+driver sensor/sensor libhdi_sensor_impl.z.so
 driver video/omx passthrough/indirect/libOMX_Core.z.so
 # 为支持 ≥6 描述符集设备（set 5）与 Adreno 6xx 等 4/5 描述符集设备（set 3）同步生成两套保持一致的 HPS 着色器
 for f in shrink.comp across.comp down.frag; do
@@ -36,6 +39,7 @@ $F -I$T -c drivers/vulkan/icd.cc -o $T/icd.o; $L -soname vulkan.msh.so --no-unde
 # the radio and the modem that Android already runs, Android's cameras
 for x in hal:libwifi_hal_hw wpa:libwpa; do s=${x%%:*}; d=${x#*:}.z.so; $F -c drivers/wifi/$s.cc -o $T/wifi_$s.o; $L -soname $d --no-undefined $T/wifi_$s.o $T/libhilog.so $T/libc++.so $T/libwpa_hdi_client.z.so $S/lib/libc.so -o $O/$d; done
 $F -c drivers/sim/ril.cc -o $T/ril.o; $L -soname libmsh_ril.z.so --no-undefined $T/ril.o $T/libhilog.so $S/lib/libc.so -o $O/libmsh_ril.z.so
+$F -c drivers/bt/vendor.cc -o $T/bt_vendor.o; $L -soname libbt_vendor.z.so --no-undefined $T/bt_vendor.o $T/libhilog.so $S/lib/libc.so -o $O/libbt_vendor.z.so
 $F -c drivers/camera/camera.cc -o $T/camera.o; $L -soname libdistributed_camera_host_config.z.so --no-undefined $T/camera.o $T/libhdf_host.z.so $T/libhdf_ipc_adapter.z.so $T/libhdf_utils.z.so $T/libhilog.so $S/lib/libc.so -o $O/libdistributed_camera_host_config.z.so
 
 # small programs: hdfload asks for the camera host at every start, msh_zone keeps time zone and battery, msh_follow the network

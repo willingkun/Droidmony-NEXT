@@ -14,5 +14,6 @@ template<class Layout,class Set> struct Binds {
     for(int i=0;i<n;i++)if(live[i]){ if(k!=i)c[k]=c[i]; k++; }
     Call&o=c[k]; n=k+1; o.l=l; o.first=first; o.n=count; o.noff=noff; memcpy(o.s,s,count*sizeof *s); if(noff)memcpy(o.off,off,noff*sizeof *off);
   }
+  // 需要恢复该集合时，按顺序重新绑定它最后一次绑定以及后续与它共享集合的绑定。
   template<class F> void again(unsigned set,F bind)const{ int i=n-1; while(i>=0&&!(c[i].mask()>>set&1))i--; if(i>=0)for(;i<n;i++)bind(c[i]); }
 };

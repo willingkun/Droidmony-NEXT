@@ -1,6 +1,6 @@
 #!/bin/sh
 # 构建面向 HarmonyOS（musl libc）的 Mesa PanVK Vulkan 驱动（Arm mali_kbase /dev/mali0）：输出 build/vulkan.mali.so
-# 底层 PanVK 代码基于 zenithblue-oss/panvk-kbase-android（覆盖 arch v6~v14），Droidmony 的 KCPU 同步桥（drivers/kbase.h）要求 CSF 架构（arch v10~v14：Mali-G310/G610/G710/G615/G715/G720/G925/G1-Ultra 等）
+# 底层 PanVK 代码基于 zenithblue-oss/panvk-kbase-android v27.0.0（覆盖 arch v6~v14，含天玑 9500 / 9600 / 9600M 的 G1-Ultra）；Droidmony 的 KCPU 同步桥（drivers/kbase.h）要求 CSF 架构（arch v10~v14：Mali-G310/G610/G710/G615/G715/G720/G925/G1-Ultra 等）。天玑 9600 Pro（MT6995 / Mali-G2-Ultra NX，v15 Magni）需待上游 Mesa/panvk-kbase-android 增加 v15 后端与 pan_model 条目后接入。
 set -e; cd "$(dirname "$0")"; H=$PWD; R=$(cd "$H/../.." && pwd); cd "$R"; . tools/env.sh; S=$(cd "$SYSROOT" && pwd); mkdir -p build/mali; W=$R/build/mali
 MESA=5a07217f034b3e50d8c7c7794f97a2df1742613b; KBASE=74878b127b3bfddaae68a6dc79d028208934a5ea; DRM_COMMIT=76a1e97a9a7c29fa3035bb370d654791bdc23d90
 EXT=; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXT=.exe;; esac

@@ -30,13 +30,6 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           WHO: ${{ github.triggering_actor }}
         run: sh tools/release.sh "$GITHUB_REF_NAME"
-      - name: Is the key there?
-        if: github.ref_type == 'tag'
-        env:
-          KEY: ${{ secrets.DROIDMONY_KEY != '' }}
-          PASS: ${{ secrets.DROIDMONY_KEY_PASS != '' }}
-        run: |
-          [ "$KEY $PASS" = "true true" ] || { echo "::error::the secrets DROIDMONY_KEY and DROIDMONY_KEY_PASS are missing: sh tools/secrets.sh"; exit 1; }
   build:
     needs: version
     uses: ./.github/workflows/build.yml
@@ -54,6 +47,12 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Is the key there? # it belongs to the environment, so no other job can look
+        env:
+          KEY: ${{ secrets.DROIDMONY_KEY != '' }}
+          PASS: ${{ secrets.DROIDMONY_KEY_PASS != '' }}
+        run: |
+          [ "$KEY $PASS" = "true true" ] || { echo "::error::the environment release has no DROIDMONY_KEY and DROIDMONY_KEY_PASS: sh tools/secrets.sh, then run this job again"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -66,6 +65,10 @@ jobs:
         env:
           WANT: ${{ needs.build.outputs.sha256 }}
         run: echo "$WANT  build/droidmony.apk" | sha256sum -c
+      - name: Is there a draft with its text?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tools/draft.sh "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" || { echo "::error::write the draft first (docs/releasing.md), then run this job again"; exit 1; }
       - name: Sign
         env:
           KEY: ${{ secrets.DROIDMONY_KEY }}
@@ -82,4 +85,6 @@ jobs:
       - name: The release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "docs/notes/${GITHUB_REF_NAME#v}.md" --title "Droidmony ${GITHUB_REF_NAME#v}"
+        run: | # the draft gets the files first, so nobody sees it without them
+          gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Droidmony ${GITHUB_REF_NAME#v}" --draft=false --latest

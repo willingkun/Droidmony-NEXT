@@ -13,7 +13,7 @@ struct Path{ char b[560]; const char*p; };
 static bool digit(char c){ return c>='0'&&c<='9'; }
 static char*num(char*w,u64 v){ char t[24]; int k=0; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; return w; }
 // a process of ours: it runs this runtime. HarmonyOS' init and its services may signal nobody else on the phone.
-static bool ours(i64 pid){ char b[40],l[256]; static char me[256]; static i64 ml; if(!ml)ml=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)me,255); memcpy(b,"/proc/",6); char*w=num(b+6,pid); memcpy(w,"/exe",5); i64 n=sc(N_readlinkat,-100,(u64)b,(u64)l,255); return n==ml&&n>0&&!memcmp(l,me,n); }
+bool ours(i64 pid){ char b[40],l[256]; static char me[256]; static i64 ml; if(!ml)ml=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)me,255); memcpy(b,"/proc/",6); char*w=num(b+6,pid); memcpy(w,"/exe",5); i64 n=sc(N_readlinkat,-100,(u64)b,(u64)l,255); return n==ml&&n>0&&!memcmp(l,me,n); }
 static i64 real_pid(i64 p){ return p==1&&arena_have()&&A->init_pid?A->init_pid:p; } static i64 seen_pid(i64 p){ return p>1&&arena_have()&&p==A->init_pid?1:p; }
 static bool may_kill(i64 p){ if(p>0)return ours(p); if(p==-1)return false; i64 g=p?-p:sc(155,0); return ours(g); }
 static bool dotdot(const char*p){ for(;*p;p++)if(p[0]=='/'&&((p[1]=='.'&&((p[2]=='.'&&(p[3]=='/'||!p[3]))||p[2]=='/'||!p[2]))||p[1]=='/'))return true; return false; }
@@ -24,13 +24,13 @@ struct Mnt{ u32 t,s; u16 tl,sl; u16 prev; }; struct Ns{ u32 n,used; u32 rl; char
 static bool under(const char*g,const char*t,int l){ return !memcmp(g,t,l)&&(!g[l]||g[l]=='/'); }
 static inline u8 mnt_key(const char*t,int tl){ return (u8)(tl>1?t[1]:0); }
 static void ns_reindex(){ memset(ns->head,0,sizeof ns->head); for(u32 i=0;i<ns->n;i++){ Mnt&m=ns->m[i]; u8 k=mnt_key(ns->x+m.t,m.tl); m.prev=ns->head[k]; ns->head[k]=(u16)(i+1); } }
-static int ns_path(const char*g,char*o,int cap){ int gl=strlen(g); u8 c1=(u8)(gl>1?g[1]:0);
-  auto scan=[&](u16 idx)->int{
-    while(idx){ Mnt&m=ns->m[idx-1]; idx=m.prev; if(gl<m.tl)continue; const char*mt=ns->x+m.t; if(!under(g,mt,m.tl))continue; if(m.sl+gl-m.tl+2>cap)return -ENAMETOOLONG; memcpy(o,ns->x+m.s,m.sl); memcpy(o+m.sl,g+m.tl,gl-m.tl+1); if(!o[0]){ o[0]='/'; o[1]=0; } return 1; }
-    return 0;
+static int ns_path(const char*g,char*o,int cap){ int gl=strlen(g); u8 c1=(u8)(gl>1?g[1]:0); int best=-1; // 命中项在挂载表中的下标，越大表示越晚挂载
+  auto scan=[&](u16 idx){
+    while(idx){ u32 i=idx-1; Mnt&m=ns->m[i]; idx=m.prev; if((int)i<=best||gl<m.tl)continue; if(!under(g,ns->x+m.t,m.tl))continue; best=(int)i; }
   };
-  if(c1){ int r=scan(ns->head[c1]); if(r<0)return r; if(r>0)return 0; }
-  if(ns->head[0]){ int r=scan(ns->head[0]); if(r<0)return r; if(r>0)return 0; }
+  // head[c1] 与 head[0]（根挂载等 tl==1 项所在桶）都搜索，取挂载表下标最大者，与原倒序线性扫描完全一致
+  scan(ns->head[c1]); if(c1)scan(ns->head[0]);
+  if(best>=0){ Mnt&m=ns->m[best]; if(m.sl+gl-m.tl+2>cap)return -ENAMETOOLONG; memcpy(o,ns->x+m.s,m.sl); memcpy(o+m.sl,g+m.tl,gl-m.tl+1); if(!o[0]){ o[0]='/'; o[1]=0; } return 0; }
   if((int)ns->rl+gl+1>cap)return -ENAMETOOLONG; memcpy(o,ns->r,ns->rl); memcpy(o+ns->rl,g,gl+1); return 0; }
 static i64 ns_cov(const char*p,i64 n,char*b){ char q[600],c[600]; if(!ns_path(p,q,600)&&eq(p,q)){ memcpy(b,p,n); return n; } int best=-1; i64 bn=-1; for(int i=ns->n-1;i>=0;i--){ Mnt&m=ns->m[i]; if(m.sl>n||m.sl<=best||!under(p,ns->x+m.s,m.sl))continue; i64 k=m.tl+n-m.sl; if(k>500||k>n+40)continue; memcpy(c,ns->x+m.t,m.tl); memcpy(c+m.tl,p+m.sl,n-m.sl+1); if(ns_path(c,q,600)||!eq(q,p))continue; best=m.sl; memcpy(b,c,k); bn=k; } return bn; }
 static i64 ns_back(char*b,i64 n){ char p[512],o[512]; if(n<=0||n>500)return n; memcpy(p,b,n); p[n]=0; i64 r=ns_cov(p,n,b); if(r>=0)return r; if(arena_have())for(u32 k=0;g_name(&A->gm,p,k,o,500);){ i64 ol=strlen(o); if(ol<=n+40&&(r=ns_cov(o,ol,b))>=0)return r; }
@@ -38,8 +38,25 @@ static i64 ns_back(char*b,i64 n){ char p[512],o[512]; if(n<=0||n>500)return n; m
 static Ns*ns_make(){ if(!ns){ i64 m=sc(N_mmap,0,sizeof(Ns),3,0x22,-1,0); if(m<0)return 0; ns=(Ns*)m; } return ns; }
 static bool ns_add(const char*t,const char*sr){ if(!ns_make())return false; int tl=strlen(t),sl=strlen(sr); if(ns->n==512||ns->used+tl+sl+2>sizeof ns->x)return false; Mnt&m=ns->m[ns->n]; m.t=ns->used; m.tl=tl; memcpy(ns->x+m.t,t,tl+1); m.s=m.t+tl+1; m.sl=sl; memcpy(ns->x+m.s,sr,sl+1); u8 k=mnt_key(t,tl); m.prev=ns->head[k]; ns->head[k]=(u16)(ns->n+1); ns->used+=tl+sl+2; ns->n++; return true; }
 static char*ns_file(char*b,u32 pid){ memcpy(b,root,rootlen); memcpy(b+rootlen,"/../run/ns.",11); *num(b+rootlen+11,pid)=0; return b; }
-bool ns_save(u32 pid){ if(!ns)return false; char b[320]; i64 f=sc(N_openat,-100,(u64)ns_file(b,pid),01101|02000000,0600); if(f<0)return false; bool ok=sc(N_write,f,(u64)ns,sizeof(Ns)-sizeof ns->x+ns->used)>0; sc(N_close,f); return ok; }
-void ns_load(u32 pid){ char b[320]; i64 f=sc(N_openat,-100,(u64)ns_file(b,pid),02000000); if(f<0)return; if(ns_make())sc(N_read,f,(u64)ns,sizeof(Ns)); sc(N_close,f); sc(N_unlinkat,-100,(u64)b,0); }
+bool ns_save(u32 pid){ if(!ns)return false; char b[320]; i64 f=sc(N_openat,-100,(u64)ns_file(b,pid),01101|02000000,0600); if(f<0)return false; u64 z=sizeof(Ns)-sizeof ns->x+ns->used,off=0; while(off<z){ i64 w=sc(N_write,f,(u64)ns+off,z-off); if(w==-EINTR)continue; if(w<=0)break; off+=w; } sc(N_close,f); return off==z; }
+static bool ns_hdr_ok(const Ns*t){ return t->n<=512&&t->used<=sizeof t->x&&t->rl<sizeof t->r&&!t->r[t->rl]; }
+static bool ns_valid(const Ns*t){ // 所有偏移与长度必须落在已读入的 used 字节内且 NUL 结尾，杜绝越界扫描字符串
+  if(!ns_hdr_ok(t))return false;
+  for(u32 i=0;i<t->n;i++){ const Mnt&m=t->m[i]; if(!m.tl||(u64)m.t+m.tl+1>t->used||(u64)m.s+m.sl+1>t->used||t->x[m.t+m.tl]||t->x[m.s+m.sl])return false; }
+  return true;
+}
+void ns_load(u32 pid){
+  char b[320]; i64 f=sc(N_openat,-100,(u64)ns_file(b,pid),02000000); if(f<0)return;
+  // 先读入独立的临时匿名映射；全部字节读满且校验通过后才替换全局 ns，失败时原 ns（含未初始化 NULL 状态）完全不变
+  i64 m=sc(N_mmap,0,sizeof(Ns),3,0x22,-1,0); Ns*t=m<0?0:(Ns*)m; bool ok=false;
+  auto rd=[&](char*d,u64 n)->bool{ u64 o=0; while(o<n){ i64 r=sc(N_read,f,(u64)(d+o),n-o); if(r==-EINTR)continue; if(r<=0)return false; o+=(u64)r; } return true; };
+  if(t){ u64 fixed=sizeof(Ns)-sizeof ns->x; ok=rd((char*)t,fixed)&&ns_hdr_ok(t)&&rd(t->x,t->used)&&ns_valid(t); }
+  sc(N_close,f); sc(N_unlinkat,-100,(u64)b,0);
+  if(ok&&t){
+    if(ns){ memcpy(ns,t,sizeof(Ns)); sc(N_munmap,(u64)t,sizeof(Ns)); } else ns=t;
+    ns_reindex(); // ns_reindex 不取锁，此处亦不持锁调用，无重入风险
+  } else if(t)sc(N_munmap,(u64)t,sizeof(Ns));
+}
 static bool have_gm(){ return arena_have()&&A->gm.n; }
 static int tr(const char*g,Path&o,bool wr=false){ o.p=g; if(!g||g[0]!='/')return 0; char n[520]; if(dotdot(g)){ int k=0; const char*s=g; while(*s){ while(*s=='/')s++; const char*e=s; while(*e&&*e!='/')e++; int l=e-s; if(l==2&&s[0]=='.'&&s[1]=='.'){ while(k&&n[--k]!='/'); } else if(l&&!(l==1&&*s=='.')){ if(k+l+2>=520)return -ENAMETOOLONG; n[k++]='/'; memcpy(n+k,s,l); k+=l; } s=e; } if(!k)n[k++]='/'; n[k]=0; g=n; }
   while(g[0]=='/'&&g[1]=='/')g++;
@@ -56,7 +73,7 @@ static int tr(const char*g,Path&o,bool wr=false){ o.p=g; if(!g||g[0]!='/')return
     if(g[6]=='1'&&(g[7]=='/'||!g[7])&&arena_have()&&A->init_pid){ memcpy(o.b,"/proc/",6); char*w=num(o.b+6,A->init_pid); if(strlen(g)>400)return -ENAMETOOLONG; memcpy(w,g+7,strlen(g+7)+1); o.p=o.b; return 0; }
     if(!digit(g[6])&&!pre(g+6,"self")&&!pre(g+6,"thread-self")){ if(strlen(g)+rootlen+8>560)return -ENAMETOOLONG; memcpy(o.b,root,rootlen); memcpy(o.b+rootlen,"/.fake",6); memcpy(o.b+rootlen+6,g,strlen(g)+1); if(wr||!sc(N_faccessat,-100,(u64)o.b,0)){ o.p=o.b; return 0; } } }   // our own version of a file of /proc, if there is one; nothing is ever written to the real ones
   int l=strlen(g),r=real?0:rootlen; if(l+r+1>560)return -ENAMETOOLONG; memcpy(o.b,root,r); memcpy(o.b+r,g,l+1); o.p=o.b; return 0; }
-static i64 strip(char*b,i64 n,const char*r,int l){ if(l<=0||n<l||memcmp(b,r,l)||(n>l&&b[l]!='/'))return -1; if(n==l){ b[0]='/'; return 1; } n-=l; for(i64 i=0;i<n;i++){ b[i]=b[i+l]; asm volatile(""); } return n; }
+static i64 strip(char*b,i64 n,const char*r,int l){ if(l<=0||n<l||memcmp(b,r,l)||(n>l&&b[l]!='/'))return -1; if(n==l){ b[0]='/'; return 1; } n-=l; i64 i=0; for(;i+8<=n;i+=8){ u64 v; memcpy(&v,b+i+l,8); memcpy(b+i,&v,8); } for(;i<n;i++)b[i]=b[i+l]; return n; }
 static i64 back(char*b,i64 n){ if(!__atomic_load_n(&kl,__ATOMIC_ACQUIRE))kroot_get(); if(!__atomic_load_n(&bs,__ATOMIC_ACQUIRE))base_get(); i64 r=strip(b,n,kroot,kl); if(r<0)r=strip(b,n,root,rootlen); for(int i=0;i<2&&r<0;i++)r=strip(b,n,broot[i],bl[i]); if(r<0)return n; return ns?ns_back(b,r):r; }
 static bool clean(const char*g,char*o){ int k=0; if(!g||g[0]!='/')return false; for(;*g;g++){ if(*g=='/'&&(g[1]=='/'||(!g[1]&&k)))continue; if(k>500)return false; o[k++]=*g; } if(!k)o[k++]='/'; o[k]=0; return !dotdot(o); }
 static void lock_mounts(){ for(int i=0;__atomic_exchange_n(&A->gm_l,1,__ATOMIC_ACQUIRE)&&i<2000;i++)sc(124); }
@@ -88,7 +105,7 @@ static u64 inst(){ return arena_have()?A->magic:0; }
 static i64 sun(u64 ad,u64&len,Sun&o,char*path){ path[0]=0; const Sun*s=(const Sun*)ad; if(!ad||len<3||s->fam!=1||s->p[0]!='/')return ad; int n=0; while(n<(int)len-2&&n<108&&s->p[n]){ path[n]=s->p[n]; n++; } path[n]=0; o.fam=1; char*w=o.p; *w++=0; *w++='m'; u64 m=inst(); for(int i=0;i<8;i++)*w++="0123456789abcdef"[m>>(60-4*i)&15]; int k=n; if(k>96){ u64 h=14695981039346656037ul; for(int i=0;i<n;i++)h=(h^(u8)path[i])*1099511628211ul; k=80; memcpy(w+80,"#",1); for(int i=0;i<15;i++)w[81+i]="0123456789abcdef"[h>>(60-4*i)&15]; memcpy(w,path,80); w+=96; } else { memcpy(w,path,k); w+=k; } len=w-(char*)&o; return (i64)&o; }
 static i64 with_sun(long nr,u64*x,int ai,int li){ Sun o; char g[110]; u64 len=x[li]; i64 a=sun(x[ai],len,o,g); u64 y[6]; for(int i=0;i<6;i++)y[i]=x[i]; y[ai]=a; y[li]=len; if(nr==200&&g[0]){ Path p; if(int e=tr(g,p))return e; i64 f=sc(N_openat,-100,(u64)p.p,0101|0200|02000000,0666); if(f==-EEXIST)return -98; if(f<0)return f; sc(N_close,f); } i64 r=sc(nr,y[0],y[1],y[2],y[3],y[4],y[5]); return r; }
 static void unsun(u64 ad,u32*l){ Sun*s=(Sun*)ad; if(!ad||*l<11||s->fam!=1||s->p[0]||s->p[1]!='m'||s->p[10]!='/')return; int n=(int)*l-12; for(int i=0;i<n;i++){ s->p[i]=s->p[i+10]; asm volatile(""); } s->p[n]=0; *l=n+3; }
-bool net_socket(u64*x,i64&r),net_send(u64*x,i64&r),net_sendmsg(u64*x,i64&r),net_bind(u64*x,bool conn,i64&r),net_opt(u64*x,i64&r),net_ioctl(u32 cmd,u64 arg,i64&r); i64 net_bpf(int cmd,u32*a,u64 size); void net_name(u64 a,u32*l,bool self);
+bool net_socket(u64*x,i64&r),net_send(u64*x,i64&r),net_sendmsg(u64*x,i64&r),net_bind(u64*x,bool conn,i64&r),net_opt(u64*x,i64&r),net_ioctl(u32 cmd,u64 arg,i64&r); i64 net_bpf(int cmd,u32*a,u64 size); void net_name(u64 a,u32*l,bool self); void net_listen(u64 fd);
 void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); bool dev_yes(u64 fd);
 // ---- programs ---- a new program is this runtime again, with the HarmonyOS program as its argument
 static i64 do_exec(const char*g,char**av,char**ev){ Path p; int e=tr(g,p); if(e)return e; if(eq(g,"/proc/self/exe"))return -ENOENT; i64 fd=sc(N_openat,-100,(u64)p.p,02000000); if(fd<0)return fd; char h[128]; i64 n=sc(N_pread,fd,(u64)h,127,0); u32 st[32]; i64 q=sc(N_fstat,fd,(u64)st); sc(N_close,fd); if(q<0||!(st[4]&0111))return -13; if(n<4)return -8; h[n]=0;
@@ -119,6 +136,17 @@ static bool passcred;
 static i64 go(u64*x);
 static bool from_cwd(u64*x,i64&r){ long nr=x[8]; int i; if(!ns||!ns->rl)return false; switch(nr){ case 43: case 45: case 49: i=0; break; case 33: case 34: case 35: case 48: case 53: case 56: case 78: case 79: case 88: case 291: case 437: case 439: i=1; if((int)x[0]!=-100)return false; break; default: return false; }
   const char*g=(const char*)x[i]; if(!g||!g[0]||g[0]=='/')return false; char c[1100]; i64 n=sc(17,(u64)c,500); if(n<=1||c[0]!='/')return false; n=back(c,n-1); int l=strlen(g); if(n+l+2>(i64)sizeof c||l>500)return false; if(c[n-1]!='/')c[n++]='/'; memcpy(c+n,g,l+1); u64 y[9]; for(int k=0;k<9;k++)y[k]=x[k]; y[i]=(u64)c; r=go(y); return true; }
+static bool profile_path(const char*g){ return pre(g,"/data/service/el1/public/profiles")&&(!g[33]||g[33]=='/'); }
+static bool fd_is_profile(u64 fd,const char*rel=0){ char l[48],g[512]; memcpy(l,"/proc/self/fd/",14); *num(l+14,fd)=0; i64 n=sc(N_readlinkat,-100,(u64)l,(u64)g,500); if(n<=0)return false; g[n]=0; n=back(g,n); g[n]=0; if(rel&&rel[0]){ if(g[n-1]!='/')g[n++]='/'; int rl=strlen(rel); if(n+rl>=512)return false; memcpy(g+n,rel,rl+1); } return profile_path(g); }
+static bool is_fixed_profile_dir(const char*g){ return eq(g,"/data/service/el1/public/profiles")||eq(g,"/data/service/el1/public/profiles/debug")||eq(g,"/data/service/el1/public/profiles/release"); }
+static bool is_profile_target(i64 dirfd,const char*p,const char*orig){ if(pre(p,root))return profile_path(p+rootlen); return dirfd>=0&&orig&&orig[0]!='/'&&fd_is_profile((u64)dirfd,orig); }
+// HarmonyOS sets 0655 (missing owner +x) on /data/service/el1/public/profiles and its bundle subdirs;
+// real root ignores that via CAP_DAC_OVERRIDE, whereas Droidmony runs as one unprivileged Android uid.
+static u64 profile_mode(i64 dirfd,const char*p,const char*orig,u64 m,bool must_be_dir){
+  if((m&0700)==0700||!is_profile_target(dirfd,p,orig))return m;
+  if(must_be_dir&&!(pre(p,root)&&is_fixed_profile_dir(p+rootlen))){ u8 sb[128]; if(sc(79,dirfd,(u64)p,(u64)sb,0x100)||(((St*)sb)->mode&0170000)!=0040000)return m; }
+  return m|0700;
+}
 static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 5: case 6: case 8: case 9: case 11: case 12: case 14: case 15:{ P(0); if(pre((const char*)x[1],"security."))return label(nr,(u64)p0.p,x);  return sc(nr,(u64)p0.p,x[1],x[2],x[3],x[4]); }
   case 7: case 10: return x[1]&&pre((const char*)x[1],"security.")?label(nr,x[0],x):sc(nr,x[0],x[1],x[2],x[3],x[4]);
@@ -126,15 +154,18 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; r=sc(29,x[0],x[1],x[2]); return (r==-25||r==-13)&&dev_yes(x[0])?0:r; }
   case 27:{ P(1); return sc(27,x[0],(u64)p1.p,x[2]); }
   case 33:{ P(1); i64 r=sc(33,x[0],(u64)p1.p,x[2],x[3]); const u64 k=(x[2]>>12)&15; if((r!=-13&&r!=-1)||(k!=1&&k!=12))return r; i64 f=sc(N_openat,x[0],(u64)p1.p,0301|02000000,0600); if(f>=0)sc(N_close,f); return f<0?f:0; }
-  case 53:{ Path p1; if(int e=tr((const char*)x[1],p1,true))return e; return sc(53,x[0],(u64)p1.p,x[2]); } case 34: case 35:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2]); return pre(p1.p,root)&&pre(p1.p+rootlen,"/dev/")?group(nr,p1.p,x[2],r):r; } case 48:{ P(1); return sc(48,x[0],(u64)p1.p,x[2]); }
-  case 439:{ P(1); return sc(nr,x[0],(u64)p1.p,x[2],x[3]); }
+  case 53:{ Path p1; if(int e=tr((const char*)x[1],p1,true))return e; u64 m=profile_mode((i64)x[0],p1.p,(const char*)x[1],x[2],true); return sc(53,x[0],(u64)p1.p,m); } case 34: case 35:{ P(1); u64 m=nr==34?profile_mode((i64)x[0],p1.p,(const char*)x[1],x[2],false):x[2]; i64 r=sc(nr,x[0],(u64)p1.p,m); if(nr==34&&(!r||r==-17)&&is_profile_target((i64)x[0],p1.p,(const char*)x[1])){ u8 sb[128]; /* 79=newfstatat, 0x100=AT_SYMLINK_NOFOLLOW：确认为真实目录后才改权限，严禁改到同名普通文件或符号链接目标 */ if(!sc(79,x[0],(u64)p1.p,(u64)sb,0x100)&&(((St*)sb)->mode&0170000)==0040000)sc(53,x[0],(u64)p1.p,m|0700); } return pre(p1.p,root)&&pre(p1.p+rootlen,"/dev/")?group(nr,p1.p,m,r):r; } case 48:{ P(1); return sc(48,x[0],(u64)p1.p,x[2]); }
+  // Android refuses faccessat2 to apps; without it HarmonyOS' C library says EINVAL to AT_SYMLINK_NOFOLLOW, and the installer then leaves the old files of an app in place
+  case 439:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2],x[3]); if(r!=-ENOSYS||(x[2]&~7ul)||(x[3]&~0x1300ul))return r; if(x[3]&0x1000&&p1.p&&!p1.p[0])return r;
+    if(x[3]&0x100){ u8 sb[128]; if(i64 e=sc(79,x[0],(u64)p1.p,(u64)sb,0x100))return e; if(!x[2]||(((St*)sb)->mode&0170000)==0120000)return 0; } return sc(48,x[0],(u64)p1.p,x[2]); }
   case 85:{ u64 c=x[0]; if(c==8||c>11)c=0; else if(c==9)c=7; if(x[0]>9)say("msh: clock %d\n",x[0]); return sc(85,c,x[1]); } // clocks that wake the phone from sleep: Android gives them only to the system, so they run without waking
   case 88: case 291:{ P(1); i64 r=sc(nr,x[0],(u64)p1.p,x[2],x[3],x[4]); if(nr==291&&!r){ ((u64*)x[4])[7]|=0x100000; if((x[2]&0x1000)&&p1.p&&!p1.p[0])fix_fd_statx(x[0],r,x[4]); } return r; } // the file system says it can seal files (see dev_ioctl)
-  case 54:{ P(1); return sc(N_faccessat,x[0],(u64)p1.p,0); } case 55: return 0; case 52: return sc(52,x[0],x[1]);
+  case 54:{ P(1); return sc(N_faccessat,x[0],(u64)p1.p,0); } case 55: return 0; case 52:{ u64 m=x[1]; if((m&0700)!=0700){ u8 sb[128]; if(!sc(N_fstat,x[0],(u64)sb)&&(((St*)sb)->mode&0170000)==0040000&&fd_is_profile(x[0]))m|=0700; } return sc(52,x[0],m); }
   case 36:{ P(0); P(2); return sc(36,(u64)p0.p,x[1],(u64)p2.p); }
   case 37: case 38: case 276:{ P(1); P(3); return sc(nr,x[0],(u64)p1.p,x[2],(u64)p3.p,x[4]); }
   case 39: if(keeper()){ char d[512]; if(clean((char*)x[0],d)){ lock_mounts(); g_del(&A->gm,d); __atomic_store_n(&A->gm_l,0,__ATOMIC_RELEASE); } return 0; } return umount((char*)x[0]); case 40: return keeper()?g_mount((char*)x[0],(char*)x[1],(char*)x[2],x[3],(char*)x[4]):mount((char*)x[0],(char*)x[1],(char*)x[2],x[3]); case 41: return pivot((char*)x[0]); case 51: case 97: case 268: case 161: case 162: return 0;
   case 43: if(x[0]&&eq((char*)x[0],"/sys/fs/selinux")&&arena_have()){ memset((void*)x[1],0,120); *(u64*)x[1]=0xf97cff8c; ((u64*)x[1])[1]=4096; return 0; } [[fallthrough]]; case 45: case 49:{ P(0); return sc(nr,(u64)p0.p,x[1]); }
+  case 201:{ i64 r=sc(201,x[0],x[1]); if(!r)net_listen(x[0]); return r; }
   case 202: return sc(242,x[0],x[1],x[2],0); // accept: apps may only use accept4
   case 56:{ const char*g=(const char*)x[1]; if(ns&&ns->rl&&ids.e>=10000&&g&&g[0]=='/'&&!g[1]&&!(x[2]&010000000))return -13; /* an app may pass through its root directory but not list it; the UI framework tells by this whether its files are unpacked */
     if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; return sc(56,x[0],(u64)p1.p,x[2],x[3]); }
@@ -155,7 +186,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 96: case 178: return seen_pid(sc(nr,x[0])); case 130: return sc(130,real_pid((int)x[0]),x[1]); case 131: case 240:{ i64 p=real_pid((int)x[0]),t=real_pid((int)x[1]); if(p!=mypid()&&!ours(p))return -EPERM; return sc(nr,p,t,x[2],x[3]); }
   case 172: return seen_pid(mypid()); case 173: return seen_pid(sc(173));
   case 198:{ i64 r; return net_socket(x,r)?r:sc(198,x[0],x[1],x[2]); }
-  case 208:{ i64 r; if(net_opt(x,r))return r; } if(x[1]==1&&x[2]==16&&x[3]&&*(int*)x[3])passcred=true; if(x[1]==1&&(x[2]==32||x[2]==33))return sc(208,x[0],1,x[2]==32?7:8,x[3],x[4]); return sc(208,x[0],x[1],x[2],x[3],x[4]); case 209:{ if(x[1]==1&&x[2]==31&&arena_have()){ Ucred c; u32 l=12; i64 r=sc(209,x[0],1,17,(u64)&c,(u64)&l); if(r)return r; Task*t=task_find(c.pid); const char*q=t?t->ctx:"u:r:init:s0"; u32 n=strlen(q)+1; if(*(u32*)x[4]<n){ *(u32*)x[4]=n; return -34; } memcpy((void*)x[3],q,n); *(u32*)x[4]=n; return 0; } i64 r=sc(209,x[0],x[1],x[2],x[3],x[4]); if(!r&&x[1]==1&&x[2]==17)fix_cred((Ucred*)x[3]); return r; }
+  case 208:{ i64 r; if(net_opt(x,r))return r; } if(x[1]==1&&x[2]==16&&x[3]&&*(int*)x[3])passcred=true; return (x[1]==1&&(x[2]==32||x[2]==33))?sc(208,x[0],1,x[2]==32?7:8,x[3],x[4]):sc(208,x[0],x[1],x[2],x[3],x[4]); case 209:{ if(x[1]==1&&x[2]==31&&arena_have()){ Ucred c; u32 l=12; i64 r=sc(209,x[0],1,17,(u64)&c,(u64)&l); if(r)return r; Task*t=task_find(c.pid); const char*q=t?t->ctx:"u:r:init:s0"; u32 n=strlen(q)+1; if(*(u32*)x[4]<n){ *(u32*)x[4]=n; return -34; } memcpy((void*)x[3],q,n); *(u32*)x[4]=n; return 0; } i64 r=sc(209,x[0],x[1],x[2],x[3],x[4]); if(!r&&x[1]==1&&x[2]==17)fix_cred((Ucred*)x[3]); return r; }
   case 207:{ i64 r=sc(207,x[0],x[1],x[2],x[3],x[4],x[5]); if(r>=0)net_name(x[4],(u32*)x[5],false); return r; }
   case 212:{ i64 r=sc(212,x[0],x[1],x[2]); if(r>=0)net_name(*(u64*)x[1],(u32*)(x[1]+8),false); if(r>=0&&passcred){ u64*h=(u64*)x[1]; u8*c=(u8*)h[4],*e=c+h[5]; while(h[4]&&c+16<=e){ u64 l=*(u64*)c; if(l<16)break; if(*(int*)(c+8)==1&&*(int*)(c+12)==2)fix_cred((Ucred*)(c+16)); c+=(l+7)&~7ul; } } return r; }
   case 160:{ i64 r=sc(160,x[0]); char*u=(char*)x[0]; if(!r)memcpy(u+130,"5.10.0",7); return r; }

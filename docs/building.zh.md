@@ -10,7 +10,7 @@
 
 1. `sh tools/sysroot.sh`：将HarmonyOS部分所需的头文件放入`build/sysroot`。
 2. `MESA=git检出目录 sh drivers/mesa/mesa.sh`：构建Turnip和OpenGL ES（`build/vulkan.tu.so`、`build/gles`）。所用的提交写在脚本中。
-3. `sh drivers/mali/mali.sh`：按脚本中写明的提交获取Mesa和`panvk-kbase-android`补丁，构建Mali/天玑芯片用的PanVK（`build/vulkan.mali.so`）。
+3. `sh drivers/mali/mali.sh`：按脚本中写明的提交获取Mesa和针对Arm内核驱动的补丁，构建PanVK（`build/vulkan.mali.so`）。仅限Linux，所需软件包见`.github/actions/parts/action.yml`。（来自`panvk-kbase-android`的补丁以及`drivers/mali/mali.patch`；如只需在本机构建Adreno版本，可在运行`build.sh`时设置`DROIDMONY_NO_MALI=1`，打包脚本会相应跳过PanVK。）
 4. `sh chip/build.sh`：下载OpenHarmony的源代码，构建安全芯片（`build/chip`）。所用的提交写在`chip/sources.txt`中。不需要固件。
 
 之后：
@@ -18,7 +18,7 @@
 * `sh build.sh all`：构建运行时、驱动、Android部分和应用，运行测试，并生成`build/droidmony.apk`。
 * 如果只修改了`app/`、`shared/`、`overlay/`或`tools/`，执行`sh build.sh`即可。
 
-`VARIANT=debug sh build.sh`会生成调试版，可以用`adb shell run-as moe.n4tsu.ash`读取其中的文件。请不要分发调试版。
+`VARIANT=debug sh build.sh`会生成调试版，可以用`adb shell run-as com.harmory.kun`读取其中的文件。请不要分发调试版。
 
 **签名密钥。** 首次构建时会生成`build/debug.jks`。要使用其他密钥，请设置`DROIDMONY_KEY`、`DROIDMONY_KEY_ALIAS`和`DROIDMONY_KEY_PASS_FILE`（只包含密码的文件）。Android只接受用同一密钥签名的更新；更换密钥后，必须先卸载应用，所有容器也会随之删除。
 

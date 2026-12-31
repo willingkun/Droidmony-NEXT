@@ -19,6 +19,8 @@ class Live(private val c: Context) {
     var known by mutableStateOf(false); private set
     var last by mutableStateOf(""); private set
     var free by mutableLongStateOf(0L); private set
+    /** 全局应用配置（devices/app），每秒 look 时刷新，供菜单与设置页共享同一状态源。 */
+    var app by mutableStateOf(Store.app(c)); private set
     /** Newer versions of Droidmony, the newest first; whether GitHub was asked; and whether what is new is on the screen. */
     var updates by mutableStateOf(emptyList<Release>()); private set
     enum class Asked { NOT, BUSY, DONE, FAILED }
@@ -37,9 +39,9 @@ class Live(private val c: Context) {
     suspend fun watch() { val at = System.currentTimeMillis(); pending.entries.removeAll { it.value.first == Stage.PREPARE && at - it.value.second > 1500 }; var k = 0; while (true) { look(k++ % 10 == 0); delay(1000) } }
     suspend fun look(all: Boolean = true) {
         val d = if (all || devices.isEmpty()) withContext(Dispatchers.IO) { Store.all(c).also { free = Installer.free(c) } } else devices
-        val r = withContext(Dispatchers.IO) { Store.running() }; val s = withContext(Dispatchers.IO) { r.keys.filter { Fleet.valid(it) }.associateWith { Store.watch(c, it); Store.state(c, it) } }
+        val r = withContext(Dispatchers.IO) { Store.running() }; val ap = withContext(Dispatchers.IO) { Store.app(c) }; val s = withContext(Dispatchers.IO) { r.keys.filter { Fleet.valid(it) }.associateWith { Store.watch(c, it); Store.state(c, it) } }
         val now = System.currentTimeMillis(); for ((id, p) in pending.toMap()) if (now - p.second > 15000 || p.first == Stage.PREPARE && s[id]?.stage.let { it != null && it != Stage.OFF } || p.first == Stage.STOPPING && id !in r) pending.remove(id)
-        known = true; devices = d; running = r; states = s; for ((id, x) in s) if (x.stage == Stage.READY || x.stage == Stage.PICTURE) past[id] = ((past[id] ?: emptyList()) + x.meter).takeLast(90)
+        known = true; devices = d; running = r; states = s; app = ap; for ((id, x) in s) if (x.stage == Stage.READY || x.stage == Stage.PICTURE) past[id] = ((past[id] ?: emptyList()) + x.meter).takeLast(90)
         for (id in sessions.keys.toList()) if (id !in r) { sessions.remove(id)?.close() }
         if (last.isEmpty()) last = withContext(Dispatchers.IO) { Store.last(c) }
     }
@@ -51,6 +53,8 @@ class Live(private val c: Context) {
     fun other(id: String) = devices.firstOrNull { it.id != id && on(it.id) }
 
     fun set(id: String, k: String, v: String) { val s = Store.change(c, id, k, v); devices = devices.map { if (it.id == id) Device(id, s) else it }; if (k == Settings.CAMERA || k == Settings.LOOK || k == Settings.STRENGTH) if (running.containsKey(id)) Store.colours(c, s) }
+    /** 修改全局应用配置并立即刷新 `app` 状态。 */
+    fun setApp(k: String, v: String) { Store.app(c, k, v); app = Store.app(c) }
 
     private fun main(id: String) = Intent(c, Main::class.java).putExtra("device", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     fun start(id: String, menu: Boolean = false) { if (!on(id)) pending[id] = Stage.PREPARE to System.currentTimeMillis(); past.remove(id); last = id; Store.app(c, Settings.LAST, id); c.startActivity(main(id).apply { if (menu) putExtra("menu", true) }) }

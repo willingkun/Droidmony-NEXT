@@ -15,10 +15,11 @@ import kotlinx.coroutines.*
 import java.io.File
 
 @Composable fun SystemPage(d: Device, back: () -> Unit, open: (String) -> Unit) { val l = LocalLive.current; val c = LocalContext.current; val home = androidx.activity.compose.LocalActivity.current as? Home; val power = rememberPower(); val base = remember(d.id) { Store.folder(c, d.id) }; val set = { k: String, v: String -> l.set(d.id, k, v) }; val s = d.conf; fun yes(k: String) = { v: Boolean -> set(k, if (v) "1" else "0") }
-    val original = remember(d.id, s["device.model"]) { Store.firmware(base, s) }; val dev = File(base, "root/.fake/proc/dsmm/developer"); var developer by remember(d.id) { mutableStateOf("=true" in Store.read(dev)) }; var ask by remember { mutableStateOf<String?>(null) }; var zones by remember { mutableStateOf(false) }
+    val original = remember(d.id, s["device.model"]) { Store.firmware(base, s) }; val dev = File(base, "root/.fake/proc/dsmm/developer"); var developer by remember(d.id) { mutableStateOf("=true" in Store.read(dev)) }; val scope = rememberCoroutineScope(); val bar = remember { SnackbarHostState() }; var ask by remember { mutableStateOf<String?>(null) }; var zones by remember { mutableStateOf(false) }
     if (ask == "serial") Sure(t(R.string.new_serial_number), t(R.string.harmonyos_makes_its_device_number), t(R.string.make_a_new_one), true, { ask = null }) { set(Identity.SERIAL, Identity.serial()) }
+    if (ask == "imei") Sure(t(R.string.new_imei), t(R.string.both_imei_are_replaced), t(R.string.make_a_new_one), true, { ask = null }) { set(Identity.IMEI, Identity.serial()) }
     if (zones) Zones(s[Settings.ZONE], { zones = false }) { zones = false; set(Settings.ZONE, it) }
-    Page(t(R.string.system_device), back, d.name) { p -> Column(p) {
+    Page(t(R.string.system_device), back, d.name, bottom = { SnackbarHost(bar, Modifier.navigationBarsPadding()) }) { p -> Column(p) {
         if (l.on(d.id)) Surface(Modifier.fillMaxWidth(), androidx.compose.foundation.shape.RoundedCornerShape(18.dp), MaterialTheme.colorScheme.primaryContainer) { Row(Modifier.padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { Sign(R.drawable.ic_info, tint = MaterialTheme.colorScheme.primary); Text(t(R.string.harmonyos_is_running_identity_display), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer) } }
         Group(t(R.string.performance_and_power), t(R.string.performance_mode_note)) {
             choice(R.drawable.ic_bolt, t(R.string.performance_mode), listOf("balanced" to l.t(R.string.perf_balanced), "performance" to l.t(R.string.perf_performance), "saver" to l.t(R.string.perf_saver)), s[Settings.PERF]) { set(Settings.PERF, it) }
@@ -27,18 +28,29 @@ import java.io.File
         Group(t(R.string.identity), t(R.string.empty_as_in_the_firmware)) {
             for (f in Identity.fields) if (f.key != Identity.SERIAL) edit(when (f.key) { "device.name" -> R.drawable.ic_sell; "device.model" -> R.drawable.ic_phone_android; "device.hardware" -> R.drawable.ic_memory; else -> R.drawable.ic_badge }, l.t(f.text), s[f.key], Identity.original(original, f.key), check = { if (Identity.wrong(f.key, it.trim())) l.t(R.string.not_possible_here) else null }) { set(f.key, it) }
             val f = Identity.field(Identity.SERIAL)!!; edit(R.drawable.ic_key, l.t(f.text), s[f.key], "", check = { if (it.isBlank() || Identity.wrong(f.key, it.trim())) l.t(R.string.n_6_to_32_capitals_and) else null }) { set(f.key, it) }
-            tap(R.drawable.ic_refresh, t(R.string.make_a_new_serial_number)) { ask = "serial" } }
-        Group(t(R.string.display), t(R.string.web_vulkan_note)) {
-            if (d.pc) { choice(R.drawable.ic_laptop_mac, t(R.string.size_of_the_desktop), listOf("480" to l.t(R.string.large_text), "600" to l.t(R.string.usual), "720" to l.t(R.string.wide), "840" to l.t(R.string.widest)), s[Settings.SIZE]) { set(Settings.SIZE, it) }
+            tap(R.drawable.ic_refresh, t(R.string.make_a_new_serial_number)) { ask = "serial" }
+            if (!d.pc) { line(R.drawable.ic_signal_cellular_alt, "IMEI", "${Identity.imei(s, 0)}\n${Identity.imei(s, 1)}"); tap(R.drawable.ic_refresh, t(R.string.make_new_imei)) { ask = "imei" } } }
+        Group(t(R.string.display)) {
+            if (d.pc) {
+                val (shortPx, ppi) = remember {
+                    val dm = c.resources.displayMetrics
+                    val b = c.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+                    minOf(b.width(), b.height()) to Panel.physicalPpi(dm.xdpi, dm.ydpi, dm.densityDpi)
+                }
+                val sizes = Panel.pcSizes(shortPx, ppi)
+                choice(R.drawable.ic_laptop_mac, t(R.string.size_of_the_desktop), listOf(sizes[0] to l.t(R.string.large_text), sizes[1] to l.t(R.string.usual), sizes[2] to l.t(R.string.wide), sizes[3] to l.t(R.string.widest)), Panel.pcChoice(shortPx, ppi, s[Settings.SIZE])) { set(Settings.SIZE, it) }
                 switch(R.drawable.ic_fullscreen, t(R.string.full_screen), t(R.string.also_beside_the_camera), s.on(Settings.FULL), set = yes(Settings.FULL)) }
             else {
                 choice(if (d.tablet) R.drawable.ic_tablet else R.drawable.ic_phone_android, t(R.string.display_scale), listOf("auto" to l.t(R.string.auto), "compact" to l.t(R.string.scale_compact), "large" to l.t(R.string.scale_large)), s[Settings.SCALE]) { set(Settings.SCALE, it) }
                 if (d.tablet) choice(R.drawable.ic_fullscreen, t(R.string.tablet_orientation), listOf("auto" to l.t(R.string.auto), "landscape" to l.t(R.string.orient_landscape), "portrait" to l.t(R.string.orient_portrait)), s[Settings.ORIENT]) { set(Settings.ORIENT, it) }
             }
             choice(R.drawable.ic_layers, t(R.string.glass), listOf("0" to l.t(R.string.full), "1" to l.t(R.string.less), "2" to l.t(R.string.least), "firmware" to l.t(R.string.as_the_model)), s[Settings.GLASS]) { set(Settings.GLASS, it) }
-            choice(R.drawable.ic_open_in_new, t(R.string.web_vulkan_title), listOf("auto" to l.t(R.string.auto), "on" to "Vulkan", "off" to "EGL"), s[Settings.WEB_VULKAN]) { set(Settings.WEB_VULKAN, it) }
             if (android.os.Build.VERSION.SDK_INT >= 34) switch(R.drawable.ic_contrast, "HDR", t(R.string.bright_parts_of_photos_and), s.on(Settings.HDR), set = yes(Settings.HDR))
             switch(R.drawable.ic_visibility, t(R.string.keep_the_screen_on), null, s.on(Settings.AWAKE), set = yes(Settings.AWAKE)) }
+        // ArkWeb 渲染后端单独成组，使说明文字紧跟其选项下方
+        Group(null, t(R.string.web_vulkan_note)) {
+            choice(R.drawable.ic_open_in_new, t(R.string.web_vulkan_title), listOf("auto" to l.t(R.string.auto), "on" to "Vulkan", "off" to "EGL"), s[Settings.WEB_VULKAN]) { set(Settings.WEB_VULKAN, it) }
+        }
         Group(t(R.string.devices)) {
             switch(R.drawable.ic_camera, t(R.string.camera), null, s.on(Settings.CAMERA)) { set(Settings.CAMERA, if (it) "1" else "0"); if (it) home?.ask(Manifest.permission.CAMERA) }
             if (s.on(Settings.CAMERA)) { choice(R.drawable.ic_palette, t(R.string.colours), Look.all.map { it.id to l.t(it.text) }, s[Settings.LOOK]) { set(Settings.LOOK, it) }
@@ -53,7 +65,27 @@ import java.io.File
         Group(t(R.string.deeper)) {
             tap(R.drawable.ic_tune, t(R.string.parameters), "const.*, persist.* …") { open("para") }
             tap(R.drawable.ic_folder, t(R.string.system_files), t(R.string.the_original_of_a_changed)) { open("files") }
-            switch(R.drawable.ic_bug_report, t(R.string.developer_mode), t(R.string.from_the_next_start), developer, enabled = !l.on(d.id)) { on -> dev.parentFile?.mkdirs(); Store.write(dev, "const.security.developermode.state=$on\n"); developer = on } }
+            val devNote = if (l.on(d.id)) "${t(R.string.from_the_next_start)} · ${if (developer) t(R.string.net_on) else t(R.string.bt_off)}" else t(R.string.from_the_next_start)
+            switch(R.drawable.ic_bug_report, t(R.string.developer_mode), devNote, developer, enabled = !l.on(d.id)) { on -> dev.parentFile?.mkdirs(); Store.write(dev, "const.security.developermode.state=$on\n"); developer = on; if (!on) set(Settings.WIRELESS_DEBUG, "0") }
+            val hdcPort by produceState("", d.id, l.answers(d.id), s.on(Settings.WIRELESS_DEBUG)) {
+                value = if (l.answers(d.id)) withContext(Dispatchers.IO) { Store.shell(c, d.id, "param get persist.hdc.port", 5).text.trim().takeIf { it.all(Char::isDigit) && it.isNotEmpty() && it != "0" }.orEmpty() } else ""
+            }
+            val wirelessNote = if (hdcPort.isNotEmpty() && s.on(Settings.WIRELESS_DEBUG)) "${t(R.string.wireless_debug_note)} · $hdcPort" else t(R.string.wireless_debug_note)
+            switch(R.drawable.ic_tune, t(R.string.wireless_debug_title), wirelessNote, s.on(Settings.WIRELESS_DEBUG)) { on ->
+                set(Settings.WIRELESS_DEBUG, if (on) "1" else "0")
+                val needDevRestart = on && !developer
+                if (on && !developer) { dev.parentFile?.mkdirs(); Store.write(dev, "const.security.developermode.state=true\n"); developer = true }
+                if (l.answers(d.id)) scope.launch {
+                    val v = if (on) "enable" else "disable"
+                    withContext(Dispatchers.IO) { Store.shell(c, d.id, "param set persist.hdc.mode.tcp $v", 8) }
+                    bar.showSnackbar(if (needDevRestart) l.t(R.string.wireless_debug_restart) else l.t(R.string.wireless_debug_applied))
+                } else if (l.on(d.id)) scope.launch { bar.showSnackbar(l.t(R.string.counts_from_the_next_start)) }
+            }
+            val bt = remember(d.id, l.on(d.id)) { Link.parseKv(Store.read(File(base, "root/dev/msh/bt"))) }
+            val hasBt = c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            tap(R.drawable.ic_settings, t(R.string.bt_bridge_title), if (!hasBt) t(R.string.bt_perm_missing) else if (bt["on"] == "1") t(R.string.bt_on_summary, bt["bonded_count"] ?: "0") else t(R.string.bt_off)) {
+                if (!hasBt) home?.ask(Manifest.permission.BLUETOOTH_CONNECT) else open("net")
+            } }
         Group(t(R.string.recovery), t(R.string.huaweis_own_recovery_restart_factory)) { tap(R.drawable.ic_build, t(R.string.start_into_recovery), enabled = !l.on(d.id)) { power.start(d.id, true) } }
     } } }
 

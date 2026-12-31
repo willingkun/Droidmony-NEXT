@@ -66,20 +66,21 @@ static bool nb_from(const BufferHandle*h,NB*n){ struct stat st; if(!h||h->fd<0||
 enum { SEQ_DONE=-1, SEQ_ERR=-2 };
 struct KtCreate { u64 seqno; u32 id,pad; }; struct KtVal { u64 seqno; u32 tl,pad; }; struct KtSignal { u64 p; u32 count,size; }; struct KtGet { u64 seqno; u32 tl; int fd; };
 static bool fences(){
-  if(__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)||X.use_source||__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)>=0)return true;
+  if(__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)||__atomic_load_n(&X.use_source,__ATOMIC_ACQUIRE)||__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)>=0)return true;
   Xl.lock();
-  if(!__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)&&!X.use_source&&__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)<0){
+  if(!__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&X.use_source,__ATOMIC_ACQUIRE)&&__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)<0){
     if(X.kgsl<0)X.kgsl=open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC);
     if(X.kgsl>=0){
       KtCreate c={0,0,0};
       if(!ioctl(X.kgsl,_IOWR(9,0x58,KtCreate),&c)&&c.id)__atomic_store_n(&X.tl,c.id,__ATOMIC_RELEASE);
       else if(errno==ENOTTY||errno==EINVAL||errno==EOPNOTSUPP||errno==ENOSYS){
         SyncSource src={};
-        if(!ioctl(X.kgsl,_IOWR(9,0x40,SyncSource),&src)){ X.source_id=src.id; X.use_source=true; }
+        // 在 Xl 锁内先写 source_id，最后以 RELEASE 发布 use_source，与读端 ACQUIRE 配对保证 source_id 可见
+        if(!ioctl(X.kgsl,_IOWR(9,0x40,SyncSource),&src)){ X.source_id=src.id; __atomic_store_n(&X.use_source,true,__ATOMIC_RELEASE); }
       }
     } else if(kb_start(X.mali))__atomic_store_n(&X.tl,~0u,__ATOMIC_RELEASE);
   }
-  bool ok=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)!=0||X.use_source||__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)>=0;
+  bool ok=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE)!=0||__atomic_load_n(&X.use_source,__ATOMIC_ACQUIRE)||__atomic_load_n(&X.mali.fd,__ATOMIC_ACQUIRE)>=0;
   Xl.unlock();
   return ok;
 }
@@ -99,8 +100,7 @@ static void source_done(){
     auto*p=*at;
     if(p->seq>__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)){ at=&p->next; continue; }
     SourceFence f={X.source_id,p->fd,{}};
-    int r;
-    do r=ioctl(X.kgsl,_IOWR(9,0x43,SourceFence),&f); while(r<0&&errno==EINTR);
+    int r; do r=ioctl(X.kgsl,_IOWR(9,0x43,SourceFence),&f); while(r<0&&errno==EINTR);
     if(r<0&&errno!=EBADF&&errno!=EINVAL){ at=&p->next; continue; }
     *at=p->next; close(p->fd); free(p);
   }
@@ -127,7 +127,7 @@ static int seq_fd(u64 seq){
     Fl.unlock();
     return f>=0?f:SEQ_ERR;
   }
-  if(X.use_source){
+  if(__atomic_load_n(&X.use_source,__ATOMIC_ACQUIRE)){
     Xl.lock();
     int fd=__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq?SEQ_DONE:source_fd(seq);
     Xl.unlock();
@@ -151,8 +151,8 @@ static void seq_done(u64 seq){
     Fl.unlock();
   }
   if(on&&X.kgsl>=0){
-    if(X.use_source){ Xl.lock(); source_done(); Xl.unlock(); }
-    else { u32 tl=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE); if(tl){ KtVal v={seq,tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
+    if(__atomic_load_n(&X.use_source,__ATOMIC_ACQUIRE)){ Xl.lock(); source_done(); Xl.unlock(); }
+    else { u32 tl=__atomic_load_n(&X.tl,__ATOMIC_ACQUIRE); if(tl&&tl!=~0u){ KtVal v={seq,tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
   }
 }
 // ---- buffers ----

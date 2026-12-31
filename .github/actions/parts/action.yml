@@ -4,6 +4,9 @@ inputs:
   cache:
     description: "no: build everything anew, as a release does. Otherwise what was built from the same sources before is taken"
     default: "yes"
+  only:
+    description: "mali: nothing but the driver for Mali"
+    default: ""
 runs:
   using: composite
   steps:
@@ -26,13 +29,13 @@ runs:
         path: build/sysroot
         key: sysroot-${{ runner.os }}-${{ hashFiles('tools/sysroot.sh') }}
     - name: Kept security chip
-      if: inputs.cache != 'no'
+      if: inputs.cache != 'no' && inputs.only == ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: build/chip/*.so
         key: chip-${{ runner.os }}-${{ hashFiles('chip/**') }}
     - name: Kept Mesa
-      if: inputs.cache != 'no'
+      if: inputs.cache != 'no' && inputs.only == ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -49,16 +52,17 @@ runs:
       shell: bash
       run: "[ -e build/sysroot/include ] || sh tools/sysroot.sh"
     - name: Runtime, drivers, Android's side
+      if: inputs.only == ''
       shell: bash
       run: |
         sh runtime/build.sh & R=$!; sh drivers/build.sh & D=$!; sh native/build.sh & N=$!
         wait $R; wait $D; wait $N
     - name: Security chip
-      if: ${{ !cancelled() }} # the others are tried too: one run shows all that is broken
+      if: ${{ !cancelled() && inputs.only == '' }} # the others are tried too: one run shows all that is broken
       shell: bash
       run: "[ -e build/chip/libpin_auth_interface_service_3.0.z.so ] || { sh chip/build.sh; sudo chown -R \"$USER\" build/chip; }"
     - name: Mesa
-      if: ${{ !cancelled() }} # the others are tried too: one run shows all that is broken
+      if: ${{ !cancelled() && inputs.only == '' }} # the others are tried too: one run shows all that is broken
       shell: bash
       run: |
         [ ! -e build/gles/libEGL_impl.so ] || exit 0

@@ -371,6 +371,16 @@
     <string name="all">すべて</string>
     <string name="none">ありません</string>
     <string name="packages_without_a_signature_work">未署名のHAPもインストールできます。インストール前にDroidmonyが自動で署名します。</string>
+    <string name="original_signature_kept_delivery_hint">UDIDの確認は通りましたが、署名のProfileを登録できませんでした（9568404）。</string>
+    <string name="original_signature_kept_delivery_devmode">UDIDの確認は通りましたが、署名のProfileを登録できませんでした（9568404）。開発者モードがオフです。「システム」の「開発者モード」をオンにして、HarmonyOSを再起動してからやり直してください。</string>
+    <string name="original_signature_kept_profile_hint">元の署名のままではインストールできませんでした。証明書、Profile、UDIDのどれかが合っていません。コンテナのUDIDをProfileに追加するか、リリース用の署名を使ってください。</string>
+    <string name="original_signature_kept_failed">元の署名のままではインストールできませんでした。署名はし直していません。</string>
+    <string name="ca_imported_restart">CA証明書を追加しました（%1$s）。HarmonyOSを再起動すると有効になります。</string>
+    <string name="import_trusted_ca_note">公開証明書（.cer / .pem）だけを追加できます。HarmonyOSを再起動すると有効になります。</string>
+    <string name="import_trusted_ca">信頼するルートCA証明書を追加</string>
+    <string name="keep_original_signature_note">署名済みのHAPがインストールできないとき、署名し直さずに理由を表示します。</string>
+    <string name="keep_original_signature">元の署名のままインストール</string>
+    <string name="keep_signature_notice">元の署名の保持が有効な場合、アプリの署名は変更されません。署名されていない、または信頼されていないパッケージは再署名されず、インストールに失敗する場合があります。</string>
 
     <!-- ==== Files ==== -->
 
@@ -395,6 +405,9 @@
 
     <!-- ==== Logs ==== -->
 
+    <string name="log_harmonyos" translatable="false">HarmonyOS</string>
+    <string name="log_init" translatable="false">init</string>
+    <string name="log_droidmony" translatable="false">Droidmony</string>
     <string name="runtime">ランタイム</string>
     <string name="helper">ヘルパー</string>
     <string name="crashes">クラッシュ</string>
@@ -462,6 +475,9 @@
     <string name="not_possible_here">使えない文字があるか、長すぎます</string>
     <string name="n_6_to_32_capitals_and">英大文字と数字で6〜32文字</string>
     <string name="make_a_new_serial_number">シリアル番号を作り直す</string>
+    <string name="make_new_imei">IMEIを作り直す</string>
+    <string name="both_imei_are_replaced">HarmonyOSの2つのIMEIとMEIDを、ランダムな番号に置き換えます。アプリからは別の機種に見えることがあります。スマホ本体のIMEIは変わりません。</string>
+    <string name="new_imei">IMEIを作り直しますか？</string>
     <string name="display">画面</string>
     <string name="size_of_the_desktop">デスクトップの広さ</string>
     <string name="large_text">文字を大きく</string>
@@ -492,6 +508,10 @@
     <string name="the_original_of_a_changed">変更したファイルの原本は残ります</string>
     <string name="developer_mode">開発者モード</string>
     <string name="from_the_next_start">次回の起動から</string>
+    <string name="wireless_debug_title">ワイヤレスデバッグ（ストア直接インストール）</string>
+    <string name="wireless_debug_note">開発者モードとワイヤレスデバッグを自動で有効にし、ストアからの直接インストールに対応します。初回接続時は許可確認が必要です。LAN上で待ち受けるため、不要時はオフにできます。</string>
+    <string name="wireless_debug_applied">ワイヤレスデバッグ設定を更新しました</string>
+    <string name="wireless_debug_restart">開発者モードを有効にしました。HarmonyOSの再起動後に反映されます</string>
     <string name="huaweis_own_recovery_restart_factory">HUAWEI純正のリカバリーが開きます。再起動や初期化はそこで行います。</string>
     <string name="start_into_recovery">リカバリーで起動</string>
     <string name="set_now_and_at_each">今すぐ反映し、次回以降も使います</string>
@@ -559,6 +579,7 @@
     <string name="license_openharmony_drivers_interface">HarmonyOSがドライバを呼び出す方法の定義です。音声ドライバのヘッダーも使っています。</string>
     <string name="license_openharmony_hdf_core">HarmonyOSのドライバの土台です。ドライバを呼び出すコードの生成ツールも使っています。</string>
     <string name="license_openharmony_c_utils_hilog">HarmonyOS用の部品をビルドするときに、ヘッダーを使っています。</string>
+    <string name="license_openharmony_multimodalinput">マウスやタッチパッドの動きの速さを決める設定です。Droidmony用に変更して使っています。</string>
     <string name="license_bounds_checking_function">HarmonyOS用の部品をビルドするときに、ヘッダーを使っています。</string>
     <string name="license_llvm_libc_compiler_rt">C++の標準ライブラリと、コンパイラが使う補助ライブラリです。</string>
     <string name="license_libstdc">Mesaのビルドに使っているC++の標準ライブラリです。</string>
@@ -630,6 +651,8 @@
     <string name="that_did_not_work">初期化できませんでした: %1$s</string>
     <string name="deleting_recovery">消去しています…</string>
     <string name="droidmony_recovery">Droidmony リカバリー</string>
+    <string name="picture_in_picture">ピクチャ・イン・ピクチャ</string>
+    <string name="pip_short">PiP</string>
 
     <!-- ==== Local firmware packages & migration ==== -->
 
@@ -748,5 +771,25 @@
     <string name="more_tools_section">その他</string>
     <string name="web_vulkan_title">ArkWeb 描画エンジン</string>
     <string name="web_vulkan_note">自動では Mali GPU でネイティブ Vulkan を使用し、ブラウザや WebView のフリーズを防ぎます。次回起動から反映されます。</string>
+    <string name="phantom_banner_title">子プロセス数の制限が有効です</string>
+    <string name="phantom_banner_body">Android が数分おきに HarmonyOS のプロセスを強制終了し再起動する恐れがあります。開発者向けオプションまたは ADB で制限を無効にしてください。</string>
+    <string name="phantom_banner_dev">開発者向けオプション</string>
+    <string name="phantom_banner_copy">ADB コマンドをコピー</string>
+    <string name="net_default_data">既定のデータSIM</string>
+    <string name="net_bandwidth">帯域幅</string>
+    <string name="net_airplane">機内モード</string>
+    <string name="net_on">オン</string>
+    <string name="net_ip6_none">未割り当て</string>
+    <string name="net_location_title">Wi-Fi 名と周辺スキャン</string>
+    <string name="net_location_note">正確な位置情報を許可すると、実際の Wi-Fi 名と周辺の AP 一覧を取得できます。</string>
+    <string name="net_grant_location">位置情報を許可</string>
+    <string name="bt_bridge_title">Bluetooth ブリッジ</string>
+    <string name="bt_bridge_note">ホストの Bluetooth 状態と音声出力先を HarmonyOS に共有します。非 root アプリでは直接ペアリングや HiCar は非対応です。</string>
+    <string name="bt_host_state">ホスト Bluetooth</string>
+    <string name="bt_perm_missing">権限が必要です</string>
+    <string name="bt_on_summary">オン · %1$s 台ペア済み</string>
+    <string name="bt_off">オフ</string>
+    <string name="bt_audio_route">音声出力先</string>
+    <string name="bt_grant_permission">Bluetooth を許可</string>
 
 </resources>

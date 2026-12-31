@@ -19,11 +19,94 @@ class Tests {
         )
     }
 
+    @Test fun glow() {
+        val g = Glow(); fun panel(n: Int) = n * Glow.FULL / 255
+        assertEquals(143, g.android(143 / 255f, 0)); assertEquals(1, Glow().android(0f, 0)); assertEquals(255, Glow().android(1f, 0))
+        assertEquals(-1f, g.harmony(panel(255), 5000)) // what it had kept is brighter than Android
+        for (i in 0..10) assertEquals(-1f, g.harmony(panel(255 - i * 112 / 10), 20000L + i * 16)) // it follows
+        assertEquals(.5f, g.harmony(Glow.FULL / 2, 30000), .001f) // its slider
+        assertEquals(.01f, g.harmony(45, 30016)); assertEquals(-1f, g.harmony(0, 40000)); assertEquals(.01f, g.harmony(45, 41000))
+        g.android(143 / 255f, 42000); assertEquals(.01f, g.harmony(46, 42016)) // no change in Android
+        g.android(200 / 255f, 50000); for (i in 0..9) assertEquals(-1f, g.harmony(panel(20 * i + 20), 50100L + i * 16)) // Android's slider
+        assertEquals(1f, g.harmony(Glow.FULL, 60000)); assertEquals(-1f, g.harmony(panel(200), 60100)) // moved, and back
+        assertEquals(-1f, g.harmony(-1, 70000)); assertEquals(-1f, g.harmony(panel(90), 72000)); assertEquals(-1f, g.harmony(panel(200), 90000)) // started again
+        g.android(100 / 255f, 200000); assertEquals(-1f, g.harmony(panel(200), 200100)); assertEquals(.1f, g.harmony(Glow.FULL / 10, 210000), .001f) // a system that does not follow: its slider still works
+    }
+
+    /** HarmonyOS' side as in the firmware of the MateBook Pro: libmmi_mouse_event_normalizer.z.so has these sizes and factors. */
+    private fun gain(w: Int, h: Int, dots: Int, standard: Double): Double {
+        val mm = kotlin.math.hypot((w * 254 / (dots * 10)).toDouble(), (h * 254 / (dots * 10)).toDouble()); val inches = (mm / 25.4).toInt()
+        val factor = if (inches < 8) .7f else if (inches < 18) 1f else if (inches < 27) 1.2f else if (inches < 55) 1.6f else 2.4f
+        return kotlin.math.hypot(w.toDouble(), h.toDouble()) * 25.4 / mm / standard * factor
+    }
+    @Test fun mouse() {
+        val screens = listOf(Triple(1080, 2340, 450), Triple(1440, 3200, 560), Triple(2560, 1600, 320), Triple(1920, 1080, 160), Triple(2560, 1440, 160), Triple(3840, 2160, 320), Triple(3840, 2160, 120))
+        for ((w, h, dots) in screens) {
+            val g = gain(w, h, dots, Mouse.standard(w, h, dots)); assertEquals(1.0, g, .0001, "$w x $h, $dots")
+            // back and forth over the whole screen: HarmonyOS' pointer stays with Android's, also when it began elsewhere, from the first edge on
+            var at = 0; var its = w / 3.0; val random = Random(7)
+            for (i in 0..5000) { val to = if (i % 50 == 0) (if (i % 100 == 0) w - 1 else 0) else random.nextInt(w); its = (its + Mouse.step(at, to, w - 1) * g).coerceIn(0.0, w - 1.0); at = to; assertTrue(abs(its - at) < 1, "$w wide: $its for $at") }
+        }
+        assertEquals(1.42, gain(1920, 1080, 160, 160 * .704), .01) // what it was on a monitor
+        assertEquals(0, Mouse.step(0, 0, 1919)); assertEquals(0, Mouse.step(1919, 1919, 1919)); assertEquals(-5, Mouse.step(10, 5, 1919))
+    }
+
+    @Test fun panel() {
+        val corners = listOf(0 to 0, 1199 to 0, 1199 to 2669, 0 to 2669)
+        for (r in 0..3) {
+            val (w, h) = if (r % 2 == 0) 1200 to 2670 else 2670 to 1200
+            val p = Panel(1200, 2670, w, h, r)
+            fun touch(x: Int, y: Int) = p.x(x.toFloat(), y.toFloat()) to p.y(x.toFloat(), y.toFloat())
+            assertEquals(corners.drop(r) + corners.take(r), listOf(touch(0, 0), touch(w-1, 0), touch(w-1, h-1), touch(0, h-1)))
+        }
+        val p = Panel(1200, 2670, 1335, 800, 1)
+        assertFalse(p.contains(5f, 99f)); assertTrue(p.contains(0f, 100f)); assertFalse(p.contains(0f, 700f))
+        assertEquals(999, p.x(300f, 200f)); assertEquals(600, p.y(300f, 200f))
+        assertEquals(0, p.x(0f, 810f)); assertEquals(2669, p.y(1400f, 100f))
+        assertEquals(listOf(-1, 0, 0, -1, 3, 3, 2, 1, 0), listOf(-1, 0, 30, 45, 60, 90, 180, 270, 359).map(Panel::posture))
+        // Phone keeps 600 dp base; 13.2" tablet (3392x2400 @ 315 ppi) adapts to physical ~1220 dp (~315 dpi instead of 640)
+        assertEquals(422, Panel.physicalPpi(422f, 422f, 420)); assertEquals(420, Panel.physicalPpi(0f, 420f, 420))
+        assertEquals(600, Panel.pcBaseSize(1080, 422)); assertEquals(listOf("480", "auto", "720", "840"), Panel.pcSizes(1080, 422)); assertEquals(288, Panel.pcDpi(1080, 422, "auto"))
+        assertEquals(315, Panel.physicalPpi(315.85f, 314.44f, 420))
+        assertEquals(1220, Panel.pcBaseSize(2400, 315)); assertEquals(listOf("980", "auto", "1460", "1700"), Panel.pcSizes(2400, 315))
+        assertEquals(315, Panel.pcDpi(2400, 315, "auto")); assertEquals(263, Panel.pcDpi(2400, 315, "1460")); assertEquals(457, Panel.pcDpi(2400, 315, "840"))
+        assertEquals(listOf("auto", "auto", "720", "500"), listOf("600", "auto", "720", "500").map { Panel.pcChoice(1080, 422, it) })
+        assertEquals(listOf("600", "auto", "980"), listOf("600", "auto", "980").map { Panel.pcChoice(2400, 315, it) }) // 600 is a size of its own there
+    }
+
+    @Test fun panelWindowsAndBounds() {
+        val panelW = 2560; val panelH = 1600
+        // 精确 1:1 缩放窗口验证四角旋转方向（与上面 panel() 的 drop/take 规则一致）
+        val corners = listOf(0 to 0, panelW - 1 to 0, panelW - 1 to panelH - 1, 0 to panelH - 1)
+        for (r in 0..3) {
+            val w = if (r % 2 == 0) panelW else panelH; val h = if (r % 2 == 0) panelH else panelW
+            val p = Panel(panelW, panelH, w, h, r)
+            assertEquals(corners.drop(r) + corners.take(r), listOf(p.x(0f, 0f) to p.y(0f, 0f), p.x((w - 1).toFloat(), 0f) to p.y((w - 1).toFloat(), 0f), p.x((w - 1).toFloat(), (h - 1).toFloat()) to p.y((w - 1).toFloat(), (h - 1).toFloat()), p.x(0f, (h - 1).toFloat()) to p.y(0f, (h - 1).toFloat())))
+        }
+        // 带缩放/黑边的窗口（横竖比例不匹配）下：物理坐标与 column/row 坐标范围都保持在边界内
+        for (r in 0..3) for ((w, h) in listOf(1280 to 720, 720 to 1280, 1334 to 800, 1920 to 1080)) {
+            val p = Panel(panelW, panelH, w, h, r)
+            assertEquals(r, p.rotation)
+            assertEquals(if (r % 2 == 0) panelW - 1 else panelH - 1, p.lastColumn)
+            assertEquals(if (r % 2 == 0) panelH - 1 else panelW - 1, p.lastRow)
+            val samples = listOf(0f to 0f, (w - 1).toFloat() to 0f, 0f to (h - 1).toFloat(), (w - 1).toFloat() to (h - 1).toFloat(), w / 2f to h / 2f, -40f to -40f, w + 40f to h + 40f) +
+                (1..12).map { (it * w / 13).toFloat() to ((13 - it) * h / 13).toFloat() }
+            for ((sx, sy) in samples) {
+                val px = p.x(sx, sy); val py = p.y(sx, sy)
+                assertTrue(px in 0 until panelW, "r=$r ${w}x$h ($sx,$sy) x=$px"); assertTrue(py in 0 until panelH, "r=$r ${w}x$h ($sx,$sy) y=$py")
+                assertTrue(p.column(sx) in 0..p.lastColumn); assertTrue(p.row(sy) in 0..p.lastRow)
+            }
+        }
+    }
+
     @Test fun settingsKeepWhatTheyDoNotKnow() { val s = Settings("a=1\nstart.auto=1\n#x=2\nb = c=d \n"); assertEquals("c=d", s["b"]); assertTrue(s.on(Settings.AUTOSTART)); s[Settings.AUTOSTART] = "0"; assertEquals("a=1\nb=c=d\n", s.toString()); s["a"] = "x\ny"; assertEquals("xy", s["a"]) }
     private val notes = "## English\n\nA line.\n\n### Before updating\n- Switch `it` off\n\n### New\n- **One** and [two](https://x)\n- Three\n\n### Container system\n- Mesa\n\n## 日本語\n\n### 新機能\n- 一つ\n- 二つ\n### なぞ\n- x\n### コンテナのシステム\n- メサ\n"
     @Test fun notes() { val e = Notes.read(notes, "en"); assertEquals("A line.", e.intro); assertEquals(listOf(Notes.Kind.BEFORE, Notes.Kind.NEW, Notes.Kind.SYSTEM), e.parts.map { it.first }); assertEquals(listOf("One and two", "Three"), e[Notes.Kind.NEW]); assertEquals(listOf("Switch it off"), e[Notes.Kind.BEFORE])
         val j = Notes.read(notes.replace("\n", "\r\n"), "ja"); assertEquals("", j.intro); assertEquals(listOf("メサ"), j[Notes.Kind.SYSTEM]); assertEquals(listOf("一つ", "二つ"), j[Notes.Kind.NEW]); assertEquals("A line.", Notes.read(notes, "fr").intro)
-        val o = Notes.read("Free **text**\n\n---\n\n- a\n", "ja"); assertEquals("Free text\n\n- a", o.intro); assertTrue(o.parts.isEmpty()); assertTrue(Notes.read("", "en").empty) }
+        val o = Notes.read("Free **text**\n\n---\n\n- a\n", "ja"); assertEquals("Free text\n\n- a", o.intro); assertTrue(o.parts.isEmpty()); assertTrue(Notes.read("", "en").empty)
+        // GitHub's page: without Japanese, and with the contributors after the last language
+        val p = "## English\n\nA line.\n\n### New\n- One\n\n## 简体中文\n\n一行。\n\n### 新功能\n- 一\n\n---\n\n## Contributors / 贡献者\n\n- @somebody: x\n"
+        for ((l, first, entry) in listOf(Triple("en", "A line.", "One"), Triple("ja", "A line.", "One"), Triple("zh", "一行。", "一"))) { val n = Notes.read(p, l); assertEquals(first, n.intro); assertEquals(listOf(Notes.Kind.NEW to listOf(entry)), n.parts) } }
     @Test fun releases() { fun v(s: String) = Version.of(s)!!
         assertTrue(v("0.1.10") > v("v0.1.9")); assertEquals(v("0.1.0"), v("0.1.0 (1)")); assertNull(Version.of("v0.1")); assertNull(Version.of("0.1.0-mali.1")); val s = Release.SOURCE
         fun one(t: String, more: String = "", page: String = "$s/releases/tag/$t") = "{\"tag_name\":\"$t\",\"html_url\":\"$page\",\"body\":\"## English\\r\\n\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"SHA256SUMS\",\"size\":1,\"browser_download_url\":\"$s/releases/download/$t/SHA256SUMS\"},{\"name\":\"droidmony-${t.drop(1)}.apk\",\"size\":11364786,\"browser_download_url\":\"$s/releases/download/$t/a.apk\"}]$more}"
@@ -50,6 +133,13 @@ class Tests {
         assertNull(of { without("x") }); assertEquals(Fault.Kind.GPU, of { feed(begins("render_service")); feed(""); without("x") }!!.kind)
         assertEquals("code 127", of { over(127, false, listOf("msh: bad root")) }!!.how); assertEquals(Fault.Kind.KILLED, of { over(137, false, emptyList()) }!!.kind); assertNull(of { over(1, true, emptyList()) }); assertEquals(Fault.Kind.CRASH, of { feed(ends("foundation", "signal : 6")); over(1, true, emptyList()) }!!.kind) }
     @Test fun serial() { val a = Identity.serial(Random(1)); assertEquals(16, a.length); assertFalse(Identity.wrong(Identity.SERIAL, a)); assertNotEquals(a, Identity.serial(Random(2))); assertTrue(Identity.wrong(Identity.SERIAL, "a b")); assertTrue(Identity.wrong("device.name", "x\ny")); assertFalse(Identity.wrong("device.name", "HUAWEI Pura 70 Pro+")) }
+    @Test fun modem() {
+        val s = Settings("device.serial=DRMYTEST00000001\n"); assertEquals("baseband=x\nimei0=861622538260554\nmeid0=A0000061A3E941\nimei1=863524070247833\nmeid1=A0000061A3EE12\n", Identity.modem(s, "x"))
+        val old = Identity.imei(s, 0); s[Identity.IMEI] = Identity.serial(Random(1)); assertNotEquals(old, Identity.imei(s, 0)); assertEquals("DRMYTEST00000001", s[Identity.SERIAL])
+        for (i in 0 until 200) { s[Identity.IMEI] = Identity.serial(Random(i)); for (k in 0..1) { val n = Identity.imei(s, k); assertTrue(Regex("86[0-9]{13}").matches(n)); assertTrue(Regex("A00000[0-9A-F]{8}").matches(Identity.meid(s, k)))
+            assertEquals(0, n.reversed().withIndex().sumOf { (j, c) -> val v = c.digitToInt() * (1 + j % 2); v / 10 + v % 10 } % 10, n) } }
+        assertEquals("", Fleet.beside(Device("d1", s), "Second")[Identity.IMEI])
+    }
     @Test fun parameters() { val g = "const.hds.immersive_material_level = 1\n"; assertEquals("const.hds.immersive_material_level=0\nconst.a=2\n", Identity.first(g, Settings(), listOf("const.a" to "2", "persist.b" to "3"))); assertEquals("", Identity.first(g, Settings("glass=firmware\n"))); assertEquals("", Identity.first("", Settings()))
         assertEquals("const.product.name=My Phone\nconst.product.marketname=My Phone\nconst.product.model=ABC-1\n", Identity.first("", Settings("device.name=My Phone\ndevice.model=ABC-1\n"))) }
     @Test fun variant() { val all = mapOf("B-AL80" to "const.product.name=HUAWEI X+\n", "B-AL00" to "a=b\n", "B-AL10" to "const.product.name=HUAWEI X+\n"); fun of(t: String) = Identity.variant(all, Settings(t))
@@ -176,6 +266,7 @@ class Tests {
         s[Settings.SCALE] = "large"; assertEquals(520, s.logicalWidth())
         s[Settings.KIND] = "pc"; s[Settings.SIZE] = "720"; assertTrue(s.pc); assertFalse(s.tablet); assertEquals(720, s.logicalWidth())
         assertEquals("auto", s[Settings.WEB_VULKAN])
+        assertTrue(s.on(Settings.WIRELESS_DEBUG))
         assertEquals(65L, Swipe.PATIENCE)
     }
 }

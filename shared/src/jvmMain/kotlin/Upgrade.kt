@@ -43,6 +43,7 @@ object Upgrade {
     class Step(val to: Int, val work: (Box) -> Unit)
     val steps = listOf(
         Step(1) { File(it.dir, "msh.version").delete() }, // the stamp that was there before the record
+        Step(2) { b -> val p = "system/app/CeliaKeyboard/CeliaKeyboard.hap"; var f = b.root; if (b.kind == "pc" && p.split('/').none { x -> f = File(f, x); Files.isSymbolicLink(f.toPath()) } && f.isFile) Firmware.keyboard(f) }, // the computer's keyboard app as the firmware has it; a link leads to another container's, which is brought up to date itself
     )
     val LEVEL = steps.last().to
     /** The container was used with a newer Droidmony, which built it in a way this one does not know. */

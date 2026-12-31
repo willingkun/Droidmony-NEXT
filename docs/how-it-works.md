@@ -68,15 +68,18 @@ Unsigned HAPs are signed on the phone (`Signer.kt`: HAP signature version 3 and 
 
 ## The computer's HarmonyOS on the phone
 The same runtime also runs the firmware of the MateBook Pro. It logs in to the desktop with its windows, HiShell, browser (WebGL included), camera and sound. What it needed beside the phone's:
-* the on-screen keyboard is switched on by a patch of its app, device hosts without hardware are left out (both `Firmware.kt`), libraries for OpenCL are stubs;
-* the 4.7 GB language model under `/sys_prod/variant/region_comm/china/ai_model/llm` is not copied.
-* **Droidmony's own keyboard** (`Board.kt` says what the keys do, `Keys.kt` draws them) comes from the three-finger menu, for the setup guide and wherever HarmonyOS shows none: a computer's keys with Esc, Ctrl, Alt, Win, Fn and arrows, a smaller one on an upright screen. HarmonyOS takes it for a keyboard by cable, so while it is there HarmonyOS keeps its own off the screen. Its bar moves it, its frame and corners change its size (`Pane.kt`); both are kept, for the upright screen and for the one on its side. Tried in an emulator without HarmonyOS only;
+* device hosts without hardware are left out (`Firmware.kt`), libraries for OpenCL are stubs;
+* the 4.7 GB language model under `/sys_prod/variant/region_comm/china/ai_model/llm` is not copied;
+* **desktop scaling** (`Panel.kt`, `Main.java`, `SystemPage.kt`): the default desktop space (`pc.size=auto`) keeps the 600 dp height on phones and scales proportionally to physical PPI on large high-resolution tablets so HarmonyOS PC renders at native physical proportions instead of clamping at 640 dpi.
+* **Droidmony's own keyboard** (`Board.kt` says what the keys do, `Keys.kt` draws them) comes from the three-finger menu, for the setup guide and wherever HarmonyOS shows none, as on a computer, where its input app (Celia Keyboard) has only a bar for outside keyboards: a computer's keys with Esc, Ctrl, Alt, Win, Fn and arrows, a smaller one on an upright screen. HarmonyOS takes it for a keyboard by cable, so while it is there HarmonyOS keeps its own off the screen. Its bar moves it, its frame and corners change its size (`Pane.kt`); both are kept, for the upright screen and for the one on its side. Tried in an emulator without HarmonyOS only;
 * An outside keyboard and mouse were tried with made-up input only.
 
 ## What follows the phone
 Time and time zone, battery and charging, Wi-Fi and mobile network with the arrows for traffic and the speed, both SIMs. All of it is read from Android's ordinary interfaces and changes while HarmonyOS runs; a second SIM needs no further permission.
 
 **Volume.** The volume keys go to HarmonyOS, which shows its own bar and keeps its own volume; Android's media volume is only the upper limit. The switch in Droidmony gives the keys back to Android.
+
+**Brightness.** HarmonyOS always takes over Android's: the app writes it to `/dev/msh/brightness`, and `msh_follow` sets it in HarmonyOS. HarmonyOS' own slider changes only the brightness of Droidmony's window, so Android's setting stays as it is and no permission is needed; that lasts until Android's brightness changes again. What HarmonyOS asks of its panel comes through the composer (`D_LIGHT`), also while it follows Android; `Glow.kt` tells the two apart.
 
 ## Power, recovery, developer options
 * Restart and power off in HarmonyOS' menu work. "Power off" would first try to hibernate, which takes 10 s and fails, so both hibernation settings are switched off.
@@ -86,16 +89,27 @@ Time and time zone, battery and charging, Wi-Fi and mobile network with the arro
 * Developer options: the mode is kept by `chip/teec.c`. Use wireless debugging, there is no USB for HarmonyOS here; a session of `hdc` has not been tried.
 
 ## The GPU
+* **Mali** (`drivers/mali/`): PanVK on `/dev/mali0`, chosen by the front where there is no `/dev/kgsl-3d0`. Tried on one phone only, a Xiaomi 15T Pro (MT6991, Immortalis-G925, Android 17, kernel 6.6), for minutes, not days. What was different there:
+  * The display's fences come from the driver's kernel queues (`drivers/kbase.h`), 0.14 ms for a pair (`tests/kbase.cc`).
+  * MediaTek's allocator puts two files of its own before the picture's memory; the first one is not it (`native/screen.cc`).
+  * Its memory may be uncached, and one atomic operation in it (the lock of the table behind a picture) ended in an SError and a kernel panic: the whole phone restarted. No atomics in the memory of pictures, and Mali phones ask for cached buffers.
+  * HarmonyOS' C library has no `pthread_cancel`; a driver that names it is not loaded (`drivers/mali/libc.c`).
+  * A shader of HarmonyOS reads a constant table out of range; `drivers/mali/mali.patch` keeps the read inside.
+  * What moved showed pieces of the picture before, 16 pixels wide: a line of a cache, 64 bytes. The kernel driver lets every import share caches with the CPU, and the display reads memory only. Buffers for the screen are imported without that. In 60 pictures of a panel being dragged a count found 14088 such places before and 195 after, up to 3473 and 5 in one picture; the rest are letters that the count takes for them.
+  * PanVK waits for fences from outside in `vkQueueSubmit`, on the CPU. Pictures a second while scrolling: 119 in the settings, 101 between the pages of the home screen, on a screen of 120 Hz.
 * `vulkan.msh.so` (the front): buffers and fences of HarmonyOS as dma-bufs and sync files, swapchain images, formats.
 * **Order of overlapping triangles.** DDGR (HarmonyOS' renderer) counts the edges of its paths by reading the pixel it draws over. Huawei's GPU keeps their order by itself; Turnip is asked for it by the front, for every shader that reads its target.
 * **Copies without a width.** For the small versions of a picture DDGR halves the sides until both are 0, where Vulkan stops at 1: 150 x 1250 becomes 0 x 4 at the ninth step. Turnip counts the last column as 0 - 1, and the GPU writes 16384 pixels a row far behind the picture, hangs and takes HarmonyOS' screen with it. Moving the list of alarms in the clock did it, with old and new Mesa alike. The front makes such a side 1 (`vkCmdBlitImage` in `drivers/vulkan/icd.cc`).
-* **Frosted glass** is drawn with a blur built into Huawei's GPU (HPS). `drivers/vulkan/blur.h` does it with four small shaders.
+* **Display fences.** When a KGSL kernel rejects timeline creation as unsupported, `drivers/link.h` uses a sync source. Layers of the same frame share a fence. Android's `D_DONE` signals that frame and any earlier ones still waiting. This works on a Xiaomi Mi 10 (Adreno 650, kernel 4.19).
+* **Frosted glass** is drawn with a blur built into Huawei's GPU (HPS). `drivers/vulkan/blur.h` does it with four small shaders. They use descriptor set 5 to stay clear of HarmonyOS’ own sets, or set 3 when the driver exposes only four or five sets. Using set 5 on the Adreno 650 left repeated tiles in blurred panels. HarmonyOS may have bound something of its own to set 3, so the front binds it again after each blur (`drivers/vulkan/sets.h`).
 * The glass material library is looked up by a name without a leading slash; such names count from the root of HarmonyOS.
 * **Clock floor**: interface work is short bursts and the kernel's governor left the GPU at its lowest clock. While there is work, Turnip asks for at least 45 % of the highest one (`/vendor/etc/gpu_floor`).
 * **Pace**: every picture gets a refresh of its own; fences handed out are closed again (without that the display driver ran out of file numbers after some minutes).
 * `TU_DEBUG_FILE` in the environment (`overlay/vendor_etc/init.msh.cfg`) names a file whose words switch Turnip's debug flags while HarmonyOS runs.
 
 * **Flicker of what moves** (glass of a pressed button, sliders): with tiles in the GPU's own memory, a drawing that reads what the drawing before it wrote got old pixels now and then. Turnip's light barrier for this (`SUBPASS_SLICE_FENCE`) is not enough on the Adreno 840; the patch waits for idle and cleans the caches instead.
+* **Missing blocks on the Adreno 740.** A register of the whole GPU (`TPL1_DBG_ECO_CNTL1`) has a bit that says how compressed pictures are read. Turnip leaves it off on the 740, but Android's driver for this GPU sets it on some phones (seen: V@0676.71 on a Sony SOG10). The two then changed it under each other, and windows and icons lost blocks for single frames. Before HarmonyOS starts, `native/gpu.cc` lets Android's driver draw once, reads the value from the commands it wrote, and `Gpu.kt` passes it to Turnip in `FD_DEV_FEATURES`.
+* **Black screen in Flutter's apps.** Flutter's renderer, Impeller, waits twice for the semaphore of a picture it has got from the window: before it draws, and again before it shows the picture. Vulkan allows only the first wait; Huawei's driver lets the second pass. Turnip gave the kernel a wait without a target, the kernel refused it (`VK_ERROR_DEVICE_LOST`), no picture was handed back, and soon the window had none left (`RequestBuffer failed: 40601000`). A semaphore that is used up now counts as nothing to wait for; the work before it on the same queue has waited already. The front leaves out the second wait too, before any driver sees it, so PanVK is spared it as well (not tried on a Mali yet).
 
   How sure that is: with tiles forced and the light barrier, 365 to 538 pictures of 7 s were counted as flicker; with each of three stronger waits, none, at the same 118 pictures a second. That counter also took scrolling for flicker (corrected since, the films were not kept), so the numbers alone prove little; frame by frame the old films showed the glass of the pressed button alternating between right, white and missing. With the fix the user of the phone saw the control centre without flicker. A film of old against new way with the corrected counter is missing, and so is a test whether waiting for idle alone (`slice_wait`) would do.
 
