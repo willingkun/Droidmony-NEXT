@@ -23,7 +23,7 @@ enum { PHONE=1 };
 static u32 next_id=1;
 struct Comp:Table { const Kind*k; u32 id; pthread_mutex_t m=PTHREAD_MUTEX_INITIALIZER; pthread_cond_t cv; pthread_t th; bool stop=false; Calls cb{}; int st=Loaded,want=Loaded; PortDef port[2]; u32 have[2]={0,0}; bool changing=false,eos_in=false,eos_out=false,broken=false; Ring<Cmd,64> cmds; Ring<Hdr*,64> in,out; int ready=0,inflight=0; u32 crop[2]={0,0}; u64 nin=0,nout=0;
   // making films: what the system asked for, and the times of the pictures inside (the chip gets microseconds, the system may count in nanoseconds)
-  u32 bitrate=10000000,control=1,gop=60,aspects=0; bool set=false,key=false; u32 kept[8][64]; u32 nkept=0; Ring<i64,128> times;
+  u32 bitrate=10000000,control=1,gop=60,aspects=0; bool set=false,key=false,even=false; u32 kept[8][64]; u32 nkept=0; Ring<i64,128> times;
   bool encoder(){ VMsg q; memset(&q,0,sizeof q); q.op=V_SET; q.w=(int)port[0].w; q.h=(int)port[0].h; q.color=port[0].color; q.size=bitrate; q.uv=port[0].rate; q.stride=(int)gop; q.wait=(int)control; q.ready=(int)aspects; q.flags=key; key=false; set=true; return v.ask(q)&&q.status>=0; }
   // The system counts in nanoseconds or in microseconds, from the start of the machine or of the film, and does not say which. Pictures of one film are never a second apart, so a step of a million is nanoseconds
   i64 t0=0,t1=0; int unit=0; i64 micros(i64 t){ if(!unit){ t0=t1=t; unit=1; } if(unit==1&&t-t1>=1000000)unit=1000; t1=t; return (t-t0)/unit; }
@@ -79,6 +79,10 @@ static u32 e_set(Comp*c,u32 i,const u32*u){ if(!c->k->enc)return 0; switch(i){
   case 0x6fa00004: { u32 f=u[3]?u[3]:u[4]; LOG(4,"encoder port %{public}u: %{public}u %{public}u",u[2],u[3],u[4]); if(!u[2]){ if(f!=24&&f!=25&&f!=35&&f!=36)return BadParam; c->port[0].color=f; } return 1; }
   case 0x06000004: c->control=u[3]==2?2:1; if(u[4])c->bitrate=u[4]; LOG(4,"%{public}u bits per second",c->bitrate); return 1;
   case 0x06000011: if(u[3]){ c->bitrate=u[3]; c->set=false; } return 1; case 0x06000012: if(u[3])c->port[0].rate=u[3]; return 1; case 0x06000013: c->key=true; return 1;
+  // An even quality instead of a number of bits (the cut-out of the person in a film with cinema effects), and the range of the quantizer it may use, u[3] to u[2]. MediaCodec's encoders seldom have such a mode: it gets as many bits as pictures of that quality take,
+  // 0.08 for each pixel at 28 and twice as many for every 6 less
+  case 0x6fa00005: c->even=true; LOG(4,"an even quality, %{public}u",u[3]); return 1;
+  case 0x6fa0000e: { u32 q=u[2]>u[3]?u[3]:u[2]; if(c->even&&q<=51){ float b=0.08f*(float)c->port[0].w*(float)c->port[0].h*(float)(c->port[0].rate>>16?c->port[0].rate>>16:30); for(;q<28;q++)b*=1.1225f; for(;q>28;q--)b/=1.1225f; c->bitrate=b<100e3f?100000:b>80e6f?80000000:(u32)b; } LOG(4,"quantizer %{public}u to %{public}u: %{public}u bits per second",u[3],u[2],c->bitrate); return 1; }
   case 0x0600000d: case 0x6fa00007: { u32 n=u[0]/4; if(n>62||n<5)return 0; u32 k=0; while(k<c->nkept&&c->kept[k][63]!=i)k++; if(k==8)return 0; if(k==c->nkept)c->nkept++; memcpy(c->kept[k],u,n*4); c->kept[k][63]=i; u32 g=i==0x0600000d?u[4]+1:u[5]; c->gop=g?g:1; LOG(4,"a key picture every %{public}u, profile %{public}x",c->gop,i==0x0600000d?(u[0]>=64?u[14]:0):u[3]); return 1; } } return 0; }
 static u32 c_get(Comp*c,u32 i,void*v){ u32*u=(u32*)v; if(!ours(c)||!v)return BadParam;
   if(u32 e=e_get(c,i,u))return e==1?OK:e;
@@ -95,6 +99,7 @@ static u32 c_set(Comp*c,u32 i,const void*v){ auto*u=(const u32*)v; if(!ours(c)||
   case 0x6fa00002: LOG(4,"port %{public}u uses buffer type %{public}u",u[2],u[3]); return u[3]==(u[2]?4u:2u)?OK:BadParam;
   case 0x6fa00004: { u32 f=u[3]?u[3]:u[4]; LOG(4,"port %{public}u: %{public}u %{public}u",u[2],u[3],u[4]); if(u[2]==1){ if((f!=12||PHONE)&&f!=24&&f!=25&&f!=35&&f!=36)return BadParam; c->port[1].color=f; } return OK; }
   case 0x6fa0000a: return OK;
+  case 0x6fa00028: if(!c->k->enc)break; LOG(4,"B pictures wished (%{public}u): made without",u[2]); return OK; // HarmonyOS asks for B pictures when the model's list says its encoder has them, and gives the film up when it hears no. A stream without them is right for every player
   case 0x6fa00010: return OK; }                                            // low latency: the stream itself says how many pictures have to wait, nothing else is held back
   LOG(4,"set %{public}x size %{public}u: not supported",i,u[0]); if(c->k->enc){ u32 n=u[0]/4; if(n>10)n=10; char t[128]; int o=0; for(u32 j=2;j<n;j++)o+=snprintf(t+o,sizeof t-(size_t)o,"%x ",u[j]); if(o)LOG(4,"  %{public}s",t); } return BadIndex; }
 static u32 c_ext(Comp*,const char*n,u32*){ LOG(4,"extension %{public}s",n); return BadIndex; }
