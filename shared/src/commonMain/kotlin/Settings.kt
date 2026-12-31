@@ -31,7 +31,7 @@ class Settings(text: String = "") {
     /** 0 = auto (panel native), or explicit cap in Hz (60 / 90 / 120). */
     fun refreshCap(): Int = get(REFRESH).toIntOrNull()?.takeIf { it in 30..240 } ?: 0
     /** Dual Adreno KGSL GPU clock floor percentages: "<render_service_floor> <app_floor>". */
-    fun gpuFloor(): String = when (get(PERF)) { "performance" -> "45 35\n"; "saver" -> "20 10\n"; else -> "35 18\n" }
+    fun gpuFloor(): String = when (get(PERF)) { "performance" -> "55 45\n"; "saver" -> "25 15\n"; else -> "45 30\n" }
     /** Target short-edge logical dp width for display_manager_config.xml DPI calculation. */
     fun logicalWidth(): Int = when {
         pc -> number(SIZE, 600).coerceIn(300, 1200)

@@ -260,9 +260,9 @@ class Tests {
 
     @Test fun performanceAndTabletSettings() {
         val s = Settings()
-        assertEquals(0, s.perfCode()); assertEquals(0, s.refreshCap()); assertEquals("35 18\n", s.gpuFloor()); assertEquals(360, s.logicalWidth()); assertFalse(s.tablet)
-        s[Settings.PERF] = "performance"; assertEquals(1, s.perfCode()); assertEquals("45 35\n", s.gpuFloor())
-        s[Settings.PERF] = "saver"; assertEquals(2, s.perfCode()); assertEquals("20 10\n", s.gpuFloor())
+        assertEquals(0, s.perfCode()); assertEquals(0, s.refreshCap()); assertEquals("45 30\n", s.gpuFloor()); assertEquals(360, s.logicalWidth()); assertFalse(s.tablet)
+        s[Settings.PERF] = "performance"; assertEquals(1, s.perfCode()); assertEquals("55 45\n", s.gpuFloor())
+        s[Settings.PERF] = "saver"; assertEquals(2, s.perfCode()); assertEquals("25 15\n", s.gpuFloor())
         s[Settings.REFRESH] = "90"; assertEquals(90, s.refreshCap())
         s[Settings.SCALE] = "compact"; assertEquals(411, s.logicalWidth())
         s[Settings.SCALE] = "large"; assertEquals(330, s.logicalWidth())

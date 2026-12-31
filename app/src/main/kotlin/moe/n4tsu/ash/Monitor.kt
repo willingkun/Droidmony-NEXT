@@ -112,7 +112,9 @@ class Monitor(private val c: Context, private val id: String, private val frames
         Main.unseen(stage.busy); took.putIfAbsent(stage, now - since); if (stage.busy) fault(); val load = if (stage.busy) load() else null; if (!over) Running.tell(c, stage, load)
         val sleeps = Main.asleep() != 0
         if ((stage == Stage.READY || stage == Stage.PICTURE) && !sleeps) {
-            if (now - hintAt >= (if (rsPid > 0 && compPid > 0) 10000 else 5000)) { hintAt = now; updateAdpfThreads() }
+            // 就绪或首帧阶段每 3 秒动态跟随前台活跃进程，避免第三方软件切换后 ADPF 长期滞后或仅绑 1 线程
+            val gap = if (rsPid > 0 && compPid > 0) 3000L else 1000L
+            if (hintAt == 0L || now - hintAt >= gap) { hintAt = now; updateAdpfThreads() }
             if (now - thermAt >= 5000) { thermAt = now; updateThermal(seen) }
         }
         if (seen) measure(now, pids)
@@ -143,11 +145,19 @@ class Monitor(private val c: Context, private val id: String, private val frames
         } catch (_: Exception) {
         }
     }
-    /** 发现同 UID 容器内核心渲染线程与第三方应用高活跃 UI/GPU 线程（ArkUI/ArkWeb/GPUProcess 等），提交给 Android ADPF 提频会话。 */
+    private var prevAppTicks = HashMap<Int, Long>()
+    private fun isBgService(cmd: String): Boolean =
+        cmd.contains(":form") || cmd.contains(":staticSubscriber") || cmd.contains("settingsdata") ||
+            cmd.contains(".location") || cmd.contains(".calendar") || cmd.contains(".contacts") ||
+            cmd.contains(".mms") || cmd.contains("intelligentUI") || cmd.contains("clouddrive") ||
+            cmd.contains("pafservice") || cmd.contains("telephony") || cmd.contains("hianalytics") ||
+            cmd.contains("push") || cmd.contains("autoReg") || cmd.contains("authcredmgr")
+    /** 发现同 UID 容器内核心渲染线程与按 CPU 活跃度排序的第三方应用 UI/GPU 线程（ArkUI/ArkWeb/GPUProcess 等），提交给 Android ADPF 提频会话。 */
     private fun updateAdpfThreads() {
         try {
             val all = File("/proc").list() ?: emptyArray()
-            val appPids = ArrayList<Int>(6)
+            val candidates = ArrayList<Pair<Int, Long>>(16)
+            val newTicks = HashMap<Int, Long>(16)
             if (rsPid <= 0 || !readHead("/proc/$rsPid/cmdline").contains("render_service")) {
                 rsPid = -1; compPid = -1
             }
@@ -159,13 +169,27 @@ class Monitor(private val c: Context, private val id: String, private val frames
                 when {
                     cmd.contains("/render_service") -> rsPid = pid
                     cmd.contains("composer_host") -> compPid = pid
-                    // 纳入前台第三方应用主进程、ArkWeb 渲染/GPU 进程及桌面进程（上限 6）
-                    cmd.contains("com.") || cmd.contains("nweb") || cmd.contains("web_render") || cmd.contains("sceneboard") -> {
-                        if (appPids.size < 6) appPids += pid
+                    cmd.contains("nweb") || cmd.contains("web_render") || cmd.contains("sceneboard") ||
+                        (cmd.contains("com.") && !isBgService(cmd)) -> {
+                        val st = readHead("/proc/$p/stat")
+                        val cur = if (st.isNotEmpty()) Meter.ticks(st) else 0L
+                        val delta = if (prevAppTicks.containsKey(pid)) (cur - (prevAppTicks[pid] ?: 0L)).coerceAtLeast(0L) else 0L
+                        // ArkWeb 渲染/GPU 进程与桌面基础加权，前台高 CPU 第三方应用凭增量自然排在最前
+                        val bonus = when {
+                            cmd.contains("web_render") || cmd.contains("nweb") -> 4L
+                            cmd.contains("sceneboard") -> 2L
+                            !cmd.contains("com.huawei.") && !cmd.contains("com.ohos.") -> 6L
+                            else -> 0L
+                        }
+                        newTicks[pid] = cur
+                        candidates += pid to (delta + bonus)
                     }
                 }
             }
-            val tids = ArrayList<Int>(14)
+            prevAppTicks = newTicks
+            candidates.sortByDescending { it.second }
+            val appPids = candidates.take(6).map { it.first }
+            val tids = ArrayList<Int>(15)
             if (rsPid > 0) {
                 tids += rsPid
                 for (t in File("/proc/$rsPid/task").list() ?: emptyArray()) {
@@ -179,16 +203,21 @@ class Monitor(private val c: Context, private val id: String, private val frames
                 }
             }
             if (compPid > 0 && tids.size < 8) tids += compPid
-            // 动态补充前台第三方应用与 ArkWeb 的关键渲染/合成线程（上限 14，对齐 screen.cc 的 tids[16]）
+            // 优先纳入活跃第三方应用与 ArkWeb 的主/UI/渲染/GPU 线程（上限 15，对齐 screen.cc tids[16]）
             for (apid in appPids) {
-                if (tids.size >= 14) break
+                if (tids.size >= 15) break
+                // 主线程（tid==apid）常以包名截断作为 comm，必须直接加入以加速 ArkUI/JS 帧响应
+                if (apid !in tids) tids += apid
+                if (tids.size >= 15) break
                 for (t in File("/proc/$apid/task").list() ?: emptyArray()) {
                     val tid = t.toIntOrNull() ?: continue
+                    if (tid == apid) continue
                     val nm = readHead("/proc/$apid/task/$t/comm").trim()
                     if (nm.startsWith("RSClient") || nm.startsWith("RenderThread") || nm.startsWith("CrRendererMain") ||
-                        nm.startsWith("VizCompositor") || nm.startsWith("CrGpuMain") || nm.startsWith("mali-cmar")) {
+                        nm.startsWith("VizCompositor") || nm.startsWith("CrGpuMain") || nm.startsWith("Chrome_InProc") ||
+                        nm.startsWith("mali-cmar") || nm.startsWith("ArkWeb") || nm.startsWith("Raster")) {
                         if (tid !in tids) tids += tid
-                        if (tids.size >= 14) break
+                        if (tids.size >= 15) break
                     }
                 }
             }

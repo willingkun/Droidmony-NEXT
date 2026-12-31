@@ -157,7 +157,8 @@ static void adpf_report(u64 work_ns,u64 period_ns){
   }
   if(!adpf.inited)adpf_init();
   if(adpf.ok){
-    u64 pct=mode==1?82ull:94ull;
+    // 适当提前目标余量（均衡 88% / 性能 78%），让 ADPF 在第三方应用滑动与动画起步时更早平顺升频，减少滞后掉帧
+    u64 pct=mode==1?78ull:88ull;
     long target=(long)(period_ns*pct/100ull);
     if(therm>=2&&mode!=1)target=(long)((u64)target*135ull/100ull);
     else if(therm==1&&mode!=1)target=(long)((u64)target*116ull/100ull);
