@@ -334,6 +334,12 @@ API void x_vkGetDeviceQueue(VkDevice d,u32 f,u32 i,VkQueue*q){ D(vkGetDeviceQueu
 API void x_vkGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2*i,VkQueue*q){ D(vkGetDeviceQueue2)(d,i,q); if(q)q_note(*q,d); }
 // 按 VkDevice 记录光栅化顺序附件访问是否真正可用（扩展已启用且对应颜色附件 feature 已显式开启），未找到的设备安全默认为 false
 struct RoDev { VkDevice d; bool ok; }; static RoDev ro_devs[32]; static Lock ro_l;
+static bool ro_feat_present(const void*p){
+  if(find(p,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT))return true;
+  if(auto*f2=(const VkPhysicalDeviceFeatures2*)find(p,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2))
+    if(find(f2->pNext,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT))return true;
+  return false;
+}
 static bool ro_feat_chain(const void*p){ auto*f=(const VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT*)find(p,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT); return f&&f->rasterizationOrderColorAttachmentAccess==VK_TRUE; }
 static bool ro_feat_enabled(const void*p){
   // ARM 的 feature 结构体与 sType 均为 EXT 的别名（vulkan_core.h），一个 sType 即可同时识别 EXT/ARM；pEnabledFeatures 仅含核心 VkPhysicalDeviceFeatures（无 pNext），扩展 feature 只在 pNext 链或 VkPhysicalDeviceFeatures2::pNext 链中
@@ -346,6 +352,14 @@ static void ro_dev_set(VkDevice d,bool ok){ if(!d)return; ro_l.lock(); RoDev*s=n
 static void ro_dev_del(VkDevice d){ if(!d)return; ro_l.lock(); for(auto&e:ro_devs)if(e.d==d)e={}; ro_l.unlock(); }
 static bool ro_dev_ok(VkDevice d){ if(!d)return false; bool ok=false; ro_l.lock(); for(auto&e:ro_devs)if(e.d==d){ ok=e.ok; break; } ro_l.unlock(); return ok; }
 API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){
+  // 查询物理设备是否真正支持光栅化顺序颜色附件访问（鸿蒙 DDGR 常未在 pNext 显式传入该 feature，导致之前在骁龙 8E/红米 K90 上 ro_ok 恒为 false、矢量路径随机丢失）
+  bool phys_ro=false;
+  if(auto gf=I(vkGetPhysicalDeviceFeatures2)?I(vkGetPhysicalDeviceFeatures2):I(vkGetPhysicalDeviceFeatures2KHR)){
+    VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT rf={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT};
+    VkPhysicalDeviceFeatures2 f2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&rf};
+    gf(p,&f2);
+    phys_ro=rf.rasterizationOrderColorAttachmentAccess==VK_TRUE;
+  }
   // 枚举物理设备支持的全部扩展，仅在支持时追加 need 扩展，且若仅暴露 VK_ARM_rasterization_order_attachment_access 自动回退映射
   u32 en=0; VkExtensionProperties*ep=nullptr;
   if(auto ef=I(vkEnumerateDeviceExtensionProperties); ef&&!ef(p,nullptr,&en,nullptr)&&en){
@@ -367,17 +381,41 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
     if(!supports(s)){ LOG(5,"device lacks optional %{public}s",s); continue; }
     bool have=false; for(u32 i=0;i<n;i++)have|=!strcmp(e[i],s); if(!have)e[n++]=s;
   }
+  // 若物理设备支持且调用方未显式禁用该 feature，主动注入扩展与 feature，并在创建失败时安全回退
+  u32 base_n=n;
+  const void*base_next=k.pNext;
+  bool ro_present=ro_feat_present(k.pNext);
+  bool ro_already=ro_feat_enabled(k.pNext);
+  bool injected_ext=false,injected_feat=false;
+  const char*ro_ext=has_ext_ro?"VK_EXT_rasterization_order_attachment_access":has_arm_ro?"VK_ARM_rasterization_order_attachment_access":nullptr;
+  VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT ro_feat={
+    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT,
+    (void*)k.pNext,
+    VK_TRUE, VK_FALSE, VK_FALSE
+  };
+  if(phys_ro&&ro_ext&&(!ro_present||ro_already)){
+    if(!ro_ext_enabled(n,e)){ e[n++]=ro_ext; injected_ext=true; }
+    if(!ro_present){ k.pNext=&ro_feat; injected_feat=true; }
+  }
   free(ep);
   k.enabledExtensionCount=n; k.ppEnabledExtensionNames=e;
-  // 以最终传给 vkCreateDevice 的 k 扩展列表为准（含 EXT->ARM 回退映射），并要求 pNext 链中显式启用颜色附件 feature
-  bool ro_ok=ro_ext_enabled(k.enabledExtensionCount,k.ppEnabledExtensionNames)&&ro_feat_enabled(k.pNext);
+  bool ro_ok=ro_ext_enabled(k.enabledExtensionCount,k.ppEnabledExtensionNames)&&(injected_feat||ro_feat_enabled(k.pNext));
   __atomic_store_n(&tu_gdpa,I(vkGetDeviceProcAddr),__ATOMIC_RELEASE);
   VkResult r=I(vkCreateDevice)(p,&k,a,o);
+  if(r&&(injected_ext||injected_feat)){
+    LOG(5,"vkCreateDevice rejected injected roaa (%{public}d), retrying without injection",r);
+    k.enabledExtensionCount=base_n; k.pNext=base_next;
+    ro_ok=ro_ext_enabled(k.enabledExtensionCount,k.ppEnabledExtensionNames)&&ro_feat_enabled(k.pNext);
+    injected_ext=injected_feat=false;
+    r=I(vkCreateDevice)(p,&k,a,o);
+  }
   if(!r){
     ro_dev_set(*o,ro_ok);
+    LOG(4,"device created: mali=%{public}d roaa=%{public}d (phys=%{public}d inj_ext=%{public}d inj_feat=%{public}d)",
+        mali?1:0,ro_ok?1:0,phys_ro?1:0,injected_ext?1:0,injected_feat?1:0);
     VkDevice z=VK_NULL_HANDLE; __atomic_compare_exchange_n(&dev0,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
   }
-  else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<n;i++)LOG(5,"asked for %{public}s",e[i]); }
+  else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<k.enabledExtensionCount;i++)LOG(5,"asked for %{public}s",e[i]); }
   free(e); return r;
 }
 API void x_vkDestroyDevice(VkDevice d,const VkAllocationCallbacks*a){ ro_dev_del(d); D(vkDestroyDevice)(d,a); }
