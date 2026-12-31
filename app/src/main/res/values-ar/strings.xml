@@ -242,6 +242,7 @@
     <string name="android_has_too_little_free">المساحة الحرة في Android قليلة جدًا. وفّر 200 MB على الأقل ثم حاول مجددًا.</string>
     <string name="a_file_the_container_needs">ملف تحتاجه الحاوية مفقود.</string>
     <string name="the_files_droidmony_brings_cannot">تعذّر قراءة الملفات المرفقة مع Droidmony. أعد تثبيت Droidmony.</string>
+    <string name="unreadable_runtime_archive">تعذّرت قراءة ملف msh.bin داخل حزمة APK. نزّل حزمة APK سليمة من صفحة إصدارات المشروع. يمكنك إعادة استخدام ملف ZIP المحفوظ للبرنامج الثابت.</string>
     <string name="an_error_came_up_during">حدث خطأ أثناء الترقية.</string>
     <string name="droidmony_needs_an_update">يحتاج Droidmony إلى تحديث</string>
     <!-- %1$s: version of Droidmony the container was used with; %2$s: version of Droidmony that is installed -->

@@ -242,6 +242,7 @@
     <string name="android_has_too_little_free">Android has too little free space. Make room for at least 200 MB, then try again.</string>
     <string name="a_file_the_container_needs">A file the container needs is missing.</string>
     <string name="the_files_droidmony_brings_cannot">The files Droidmony brings cannot be read. Install Droidmony again.</string>
+    <string name="unreadable_runtime_archive">Droidmony cannot read msh.bin inside the APK. Install an intact APK from the project releases. You can reuse your saved firmware ZIP.</string>
     <string name="an_error_came_up_during">An error came up during the upgrade.</string>
     <string name="droidmony_needs_an_update">Droidmony needs an update</string>
     <!-- %1$s: version of Droidmony the container was used with; %2$s: version of Droidmony that is installed -->

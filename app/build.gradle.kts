@@ -11,7 +11,11 @@ android {
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/*.so" } } // libmsh.so is a program: it has to lie in the file system
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
-    androidResources { generateLocaleConfig = true } // the languages are the folders res/values-*
+    androidResources {
+        generateLocaleConfig = true
+        // msh.bin is already gzip compressed. Keep it directly readable by AssetManager.
+        noCompress += "bin"
+    }
     lint { checkReleaseBuilds = false }
 }
 dependencies {

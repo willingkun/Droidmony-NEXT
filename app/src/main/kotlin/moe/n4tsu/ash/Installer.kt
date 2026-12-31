@@ -54,7 +54,7 @@ object Installer {
 
     private fun go(j: Job, clean: () -> Unit = {}, work: Job.() -> Unit): Job {
         jobs.add(0, j); if (j.big) Work.begin(app!!); while (jobs.size > 12 && !jobs.last().running) jobs.removeAt(jobs.size - 1)
-        worker.execute { try { j.work(); main.post { j.part = 1f; j.done = true } } catch (e: Throwable) { android.util.Log.w("msh", j.title, e); try { clean() } catch (x: Exception) { }; main.post { j.error = if (e is Stopped) "stopped" else e.message ?: "$e" } } }
+        worker.execute { try { j.work(); main.post { j.part = 1f; j.done = true } } catch (e: Throwable) { android.util.Log.w("msh", j.title, e); try { clean() } catch (x: Exception) { }; main.post { j.error = if (e is Stopped) "stopped" else e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.name } } }
         return j
     }
     private fun Job.at(n: Int, d: String = "") { if (stop) throw Stopped(); main.post { step = n; part = null; detail = d } }
@@ -92,6 +92,7 @@ object Installer {
         j.again = { install(c, from, name, kind, say, keepZip) }; val hands = java.util.concurrent.Executors.newSingleThreadExecutor()
         return go(j, { hands.shutdownNow(); hands.awaitTermination(60, TimeUnit.SECONDS); if (part.exists()) wipe(part) }) {
             at(0)
+            checkArchive(c, say)
             var activeFirm = from
             var cachedZip: LocalZip? = null
             if (save) {
@@ -145,7 +146,7 @@ object Installer {
                 at(1 + stepShift); var seen = 0L; var then = System.nanoTime(); var pace = 0.0
                 Firmware.unpack(s, pack, part, { n -> if (stop) throw Stopped(); val t = System.nanoTime(); if (t - then > 700_000_000L) { val v = (n - seen) / ((t - then) / 1e9); pace = if (pace == 0.0) v else pace * .8 + v * .2; seen = n; then = t; val v2 = pace; main.post { speed = v2.toLong(); left = if (v2 > 1) ((pack.packed - n) / v2).toLong() else null }; on(n.toFloat() / pack.packed, "${Meter.size(n)} / ${Meter.size(pack.packed)}") } }) { n, f -> rest(); now = hands.submit { take(n, f) } }
                 main.post { speed = 0; left = null }; at(2 + stepShift); while (now?.isDone == false) { on(null, what); Thread.sleep(300) }; rest(); hands.shutdown(); if (!File(part, "recovery/bin/updater").exists()) log("no recovery program")
-                at(3 + stepShift); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered()) }; Firmware.adjust(part, k, mine); mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
+                at(3 + stepShift); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { archive(c) }; Firmware.adjust(part, k, mine); mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
                 at(4 + stepShift); Chip.provision(File(root, "dev/msh_tee")); File(root, ".fake/proc/dsmm/developer").apply { parentFile?.mkdirs(); writeText("const.security.developermode.state=true\n") }
                 at(5 + stepShift); val conf = Fleet.adopt("", k, name); conf[Fleet.VERSION] = pack.offer?.version ?: pack.version; conf[Fleet.MODEL] = pack.offer?.name ?: pack.model.substringBefore(';'); val r = born(c, k, if (net && cachedZip == null) "net" else "file"); r[Record.VERSION] = conf[Fleet.VERSION]; r[Record.MODEL] = conf[Fleet.MODEL]; r[Record.PACKAGE] = pack.version; r[Record.CODES] = pack.model; r[Record.SOURCE] = pack.offer?.id ?: activeFirm.name; r[Record.SIZE] = "${pack.size}"; Record.write(part, r); val to = Store.folder(c, id); if (!part.renameTo(to)) throw IOException("$to"); Store.write(Store.confFile(c, id), conf.toString())
             }
@@ -499,6 +500,13 @@ object Installer {
     }
     // ---- what a container is made of, and bringing it up to date (shared/.../Upgrade.kt) ----
     fun version(c: Context): String { val p = c.packageManager.getPackageInfo(c.packageName, 0); return "${p.versionName} (${p.longVersionCode})" }
+    private fun checkArchive(c: Context, say: Say) {
+        try {
+            Firmware.checkArchive(c.assets.open("msh.bin"))
+        } catch (e: IOException) {
+            throw IOException(say(R.string.unreadable_runtime_archive), e)
+        }
+    }
     private fun archive(c: Context) = java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered(1 shl 16), 1 shl 16)
     @Volatile private var hash: String? = null
     /** The name of the files this app lays into containers. */
