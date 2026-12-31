@@ -30,7 +30,9 @@ static u32 small(u32 n,float sigma){ u32 s=1; while(sigma/s>=4.5f&&s<32)s*=2; u3
 API void x_vkGetBlurImageSizeHUAWEI(VkDevice,const HpsSize*i,VkRect2D*o){ o->offset={0,0}; o->extent={small(i->to.extent.width,i->sigma),small(i->to.extent.height,i->sigma)}; }
 // ---- what is known of the render passes, and of the pass each command buffer is in ----
 // refs 初始为 1（归链表持有），使用者查表时在 passl 锁内加引用；dead 与链表摘除只在 passl 锁内读写
-struct Pass { VkRenderPass h,cont; VkDevice d; VkSampleCountFlagBits samples; u32 colors; VkPipeline pipe; int refs; bool dead; Pass*next; }; static Pass*passes[256]; static Lock passl; static u32 pslot(u64 h){ return (h>>4^h>>12)&255; }
+struct Pass { VkRenderPass h,cont; VkDevice d; VkSampleCountFlagBits samples; u32 colors; VkPipeline pipe; int refs; bool dead,clear_risk; Pass*next; }; static Pass*passes[256]; static Lock passl; static u32 pslot(u64 h){ return (h>>4^h>>12)&255; }
+static bool rp_has_clear(const VkRenderPassCreateInfo*c){ if(!c)return false; for(u32 i=0;i<c->attachmentCount;i++){ const auto&a=c->pAttachments[i]; if(a.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR||a.stencilLoadOp==VK_ATTACHMENT_LOAD_OP_CLEAR)return true; } return false; }
+static bool rp_has_clear2(const VkRenderPassCreateInfo2*c){ if(!c)return false; for(u32 i=0;i<c->attachmentCount;i++){ const auto&a=c->pAttachments[i]; if(a.loadOp==VK_ATTACHMENT_LOAD_OP_CLEAR||a.stencilLoadOp==VK_ATTACHMENT_LOAD_OP_CLEAR)return true; } return false; }
 static bool safe_load_layout(VkImageLayout l){ return l==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL||l==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||l==VK_IMAGE_LAYOUT_GENERAL||l==VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL||l==VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL||l==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL||l==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL; }
 static VkRenderPass make_cont_pass(VkDevice d,const VkRenderPassCreateInfo*c){
   if(!c||c->subpassCount!=1||!c->attachmentCount||c->attachmentCount>8)return VK_NULL_HANDLE;
@@ -77,11 +79,11 @@ static VkRenderPass make_cont_pass2(VkDevice d,const VkRenderPassCreateInfo2*c){
   auto fn=D(vkCreateRenderPass2); if(!fn)fn=D(vkCreateRenderPass2KHR);
   return fn&&fn(d,&k,nullptr,&cont)==VK_SUCCESS?cont:VK_NULL_HANDLE;
 }
-static void pass_add(VkDevice d,VkRenderPass h,VkSampleCountFlagBits s,u32 n,VkRenderPass cont=VK_NULL_HANDLE){ Pass*p=(Pass*)calloc(1,sizeof(Pass)); if(!p){ if(cont)D(vkDestroyRenderPass)(d,cont,nullptr); return; } p->h=h; p->cont=cont; p->d=d; p->samples=s; p->colors=n<8?n:8; p->refs=1; passl.lock(); p->next=passes[pslot((u64)h)]; passes[pslot((u64)h)]=p; passl.unlock(); }
+static void pass_add(VkDevice d,VkRenderPass h,VkSampleCountFlagBits s,u32 n,VkRenderPass cont=VK_NULL_HANDLE,bool clear_risk=false){ Pass*p=(Pass*)calloc(1,sizeof(Pass)); if(!p){ if(cont)D_ON(d,vkDestroyRenderPass)(d,cont,nullptr); return; } p->h=h; p->cont=cont; p->d=d; p->samples=s; p->colors=n<8?n:8; p->refs=1; p->clear_risk=clear_risk; passl.lock(); p->next=passes[pslot((u64)h)]; passes[pslot((u64)h)]=p; passl.unlock(); }
 // 释放一份引用，最后一个引用负责销毁惰性创建的管线、续画 RenderPass 并释放 Pass；调用方不得持有 passl
-static void pass_release(Pass*p){ if(p&&__atomic_sub_fetch(&p->refs,1,__ATOMIC_ACQ_REL)==0){ if(p->pipe)D(vkDestroyPipeline)(p->d,p->pipe,nullptr); if(p->cont)D(vkDestroyRenderPass)(p->d,p->cont,nullptr); free(p); } }
-API VkResult x_vkCreateRenderPass(VkDevice d,const VkRenderPassCreateInfo*c,const VkAllocationCallbacks*a,VkRenderPass*o){ VkResult r=D(vkCreateRenderPass)(d,c,a,o); if(!r&&c->pSubpasses[0].colorAttachmentCount&&c->pSubpasses[0].pColorAttachments[0].attachment!=VK_ATTACHMENT_UNUSED)pass_add(d,*o,c->pAttachments[c->pSubpasses[0].pColorAttachments[0].attachment].samples,c->pSubpasses[0].colorAttachmentCount,make_cont_pass(d,c)); return r; }
-API VkResult x_vkCreateRenderPass2(VkDevice d,const VkRenderPassCreateInfo2*c,const VkAllocationCallbacks*a,VkRenderPass*o){ VkResult r=D(vkCreateRenderPass2)(d,c,a,o); if(!r&&c->pSubpasses[0].colorAttachmentCount&&c->pSubpasses[0].pColorAttachments[0].attachment!=VK_ATTACHMENT_UNUSED)pass_add(d,*o,c->pAttachments[c->pSubpasses[0].pColorAttachments[0].attachment].samples,c->pSubpasses[0].colorAttachmentCount,make_cont_pass2(d,c)); return r; }
+static void pass_release(Pass*p){ if(p&&__atomic_sub_fetch(&p->refs,1,__ATOMIC_ACQ_REL)==0){ if(p->pipe)if(auto fn=D_ON(p->d,vkDestroyPipeline))fn(p->d,p->pipe,nullptr); if(p->cont)if(auto fn=D_ON(p->d,vkDestroyRenderPass))fn(p->d,p->cont,nullptr); free(p); } }
+API VkResult x_vkCreateRenderPass(VkDevice d,const VkRenderPassCreateInfo*c,const VkAllocationCallbacks*a,VkRenderPass*o){ VkResult r=D_ON(d,vkCreateRenderPass)(d,c,a,o); if(!r&&c->pSubpasses[0].colorAttachmentCount&&c->pSubpasses[0].pColorAttachments[0].attachment!=VK_ATTACHMENT_UNUSED){ VkRenderPass cont=make_cont_pass(d,c); pass_add(d,*o,c->pAttachments[c->pSubpasses[0].pColorAttachments[0].attachment].samples,c->pSubpasses[0].colorAttachmentCount,cont,rp_has_clear(c)&&!cont); } return r; }
+API VkResult x_vkCreateRenderPass2(VkDevice d,const VkRenderPassCreateInfo2*c,const VkAllocationCallbacks*a,VkRenderPass*o){ VkResult r=D_ON(d,vkCreateRenderPass2)(d,c,a,o); if(!r&&c->pSubpasses[0].colorAttachmentCount&&c->pSubpasses[0].pColorAttachments[0].attachment!=VK_ATTACHMENT_UNUSED){ VkRenderPass cont=make_cont_pass2(d,c); pass_add(d,*o,c->pAttachments[c->pSubpasses[0].pColorAttachments[0].attachment].samples,c->pSubpasses[0].colorAttachmentCount,cont,rp_has_clear2(c)&&!cont); } return r; }
 API void x_vkDestroyRenderPass(VkDevice d,VkRenderPass h,const VkAllocationCallbacks*a){ Pass*q=nullptr; passl.lock(); for(Pass**p=&passes[pslot((u64)h)];*p;p=&(*p)->next)if((*p)->h==h&&!(*p)->dead){ q=*p; *p=q->next; q->next=nullptr; q->dead=true; break; } passl.unlock(); pass_release(q); D(vkDestroyRenderPass)(d,h,a); }
 // what a command buffer has set, to be put back after the blur. Slots are found by the buffer's address, eight are tried: several threads record at the same time, and a slot taken from another one would lose its blur (the background of a panel then missing for a picture)
 struct Cmd { VkCommandBuffer c; VkRenderPassBeginInfo b; VkClearValue clear[8]; VkRenderPassAttachmentBeginInfo at; VkImageView views[8]; VkPipeline pipe; VkViewport vp; VkRect2D sc; bool has_vp,has_sc; int npush; struct { VkPipelineLayout l; VkShaderStageFlags f; u32 o,n; u8 v[64]; } push[24]; Binds<VkPipelineLayout,VkDescriptorSet> sets; }; static Cmd cmds[512];
@@ -192,9 +194,60 @@ static Blur*blur_for(VkDevice d){
   blurs_init_l.unlock();
   return b;
 }
+// 设备销毁时完整回收归属 d 的 Pass 与 Blur 资源，防止地址复用命中过期管线/图像导致闪黑或 DEVICE_LOST
+static void blur_drop(VkDevice d,PFN_vkGetDeviceProcAddr g){
+  if(!d||!g)return;
+  Pass*dead=nullptr;
+  passl.lock();
+  for(auto&h:passes)for(Pass**p=&h;*p;){ Pass*q=*p; if(q->d!=d){ p=&q->next; continue; } *p=q->next; q->next=dead; q->dead=true; dead=q; }
+  passl.unlock();
+  while(dead){ Pass*q=dead; dead=q->next; q->next=nullptr; pass_release(q); }
+  Blur snap={}; bool found=false;
+  blurs_init_l.lock();
+  for(auto&x:blurs){
+    if(x.d==d){
+      x.l.lock();
+      snap.d=x.d; snap.smp=x.smp; snap.set=x.set; snap.none=x.none; snap.lay=x.lay;
+      snap.shrink=x.shrink; snap.across=x.across; snap.vs=x.vs; snap.fs=x.fs;
+      memcpy(snap.room,x.room,sizeof snap.room);
+      x.d=VK_NULL_HANDLE; x.set_index=0; x.ok=false; x.has_mp=false;
+      x.smp=VK_NULL_HANDLE; x.set=VK_NULL_HANDLE; x.none=VK_NULL_HANDLE; x.lay=VK_NULL_HANDLE;
+      x.shrink=VK_NULL_HANDLE; x.across=VK_NULL_HANDLE; x.vs=VK_NULL_HANDLE; x.fs=VK_NULL_HANDLE;
+      memset(x.room,0,sizeof x.room);
+      x.l.unlock();
+      found=true;
+      break;
+    }
+  }
+  blurs_init_l.unlock();
+  if(!found)return;
+  auto dv=(PFN_vkDestroyImageView)g(d,"vkDestroyImageView");
+  auto di=(PFN_vkDestroyImage)g(d,"vkDestroyImage");
+  auto df=(PFN_vkFreeMemory)g(d,"vkFreeMemory");
+  auto dp=(PFN_vkDestroyPipeline)g(d,"vkDestroyPipeline");
+  auto dm=(PFN_vkDestroyShaderModule)g(d,"vkDestroyShaderModule");
+  auto ds=(PFN_vkDestroySampler)g(d,"vkDestroySampler");
+  auto dl=(PFN_vkDestroyDescriptorSetLayout)g(d,"vkDestroyDescriptorSetLayout");
+  auto dpl=(PFN_vkDestroyPipelineLayout)g(d,"vkDestroyPipelineLayout");
+  for(auto&r:snap.room)for(int i=0;i<2;i++){
+    if(r.cur.view[i]&&dv)dv(d,r.cur.view[i],nullptr);
+    if(r.cur.img[i]&&di)di(d,r.cur.img[i],nullptr);
+    if(r.cur.mem[i]&&df)df(d,r.cur.mem[i],nullptr);
+  }
+  if(snap.shrink&&dp)dp(d,snap.shrink,nullptr);
+  if(snap.across&&dp)dp(d,snap.across,nullptr);
+  if(snap.vs&&dm)dm(d,snap.vs,nullptr);
+  if(snap.fs&&dm)dm(d,snap.fs,nullptr);
+  if(snap.lay&&dpl)dpl(d,snap.lay,nullptr);
+  if(snap.set&&dl)dl(d,snap.set,nullptr);
+  if(snap.none&&dl)dl(d,snap.none,nullptr);
+  if(snap.smp&&ds)ds(d,snap.smp,nullptr);
+}
 static void barrier(VkCommandBuffer c,VkPipelineStageFlags from,VkAccessFlags fa,VkPipelineStageFlags to,VkAccessFlags ta,u32 n=0,const VkImageMemoryBarrier*im=nullptr){ VkMemoryBarrier m={VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,fa,ta}; D(vkCmdPipelineBarrier)(c,from,to,0,1,&m,0,nullptr,n,im); }
 API void x_vkCmdDrawImageEffectHUAWEI(VkCommandBuffer c,const HpsInfo*i){ auto*g=(const HpsGauss*)find(i->pNext,HPS_GAUSS); Cmd&s=cmd_of(c); if(!g||!s.b.renderPass||!i->src||!i->to.extent.width||!i->to.extent.height)return;
  Pass*p; passl.lock(); for(p=passes[pslot((u64)s.b.renderPass)];p&&(p->h!=s.b.renderPass||p->dead);)p=p->next; if(p)__atomic_add_fetch(&p->refs,1,__ATOMIC_ACQ_REL); passl.unlock(); if(!p){ LOG(6,"blur: unknown pass"); return; }
+ // 多 subpass 或无法安全构建 LOAD_OP_LOAD 续画 pass 的 CLEAR RenderPass 禁止中断重放，避免把已绘制画面清黑闪屏
+ if(p->clear_risk){ static u32 warned; if(__atomic_add_fetch(&warned,1,__ATOMIC_RELAXED)<=5)LOG(5,"blur: skip interrupting clear pass without continuation"); pass_release(p); return; }
  Blur*b=blur_for(p->d); u32 w=i->to.extent.width,h=i->to.extent.height; VkPipeline last=VK_NULL_HANDLE; VkImage im[2]={}; VkImageView v[2]={}; bool ok=false;
  if(b&&b->ok){
   b->l.lock();
@@ -205,8 +258,8 @@ API void x_vkCmdDrawImageEffectHUAWEI(VkCommandBuffer c,const HpsInfo*i){ auto*g
  if(!ok){ LOG(6,"blur: not possible"); pass_release(p); return; }
  // a pass cannot compute: it is ended and begun again. HarmonyOS makes a picture of its own for every blur, nothing is in it yet
  Push u={}; float fw=i->from.extent.width,fh=i->from.extent.height; u.from[0]=i->from.offset.x; u.from[1]=i->from.offset.y; u.from[2]=fw; u.from[3]=fh; u.size[0]=w; u.size[1]=h; u.look[0]=g->look?g->look[0]:1; u.look[1]=g->look?g->look[1]:1; if(g->mask){ u32 m=*g->mask; for(int k=0;k<3;k++)u.mask[k]=(m>>(16-8*k)&255)/255.f; u.mask[3]=(m>>24)/255.f; } u.at[0]=i->to.offset.x; u.at[1]=i->to.offset.y; u.flip=i->flip;
- // 将降采样核上限从 6x6（36 次纹理采样）收敛到 4x4（16 次采样），视觉与后续高斯模糊一致但降低约 55% 毛玻璃显存带宽与 GPU 发热
- auto tap=[](float a,float b){ int n=(int)(a/b/2+.99f); return n<1?1:n>4?4:n; }; u.taps[0]=tap(fw,w); u.taps[1]=tap(fh,h);
+ // 恢复上限 16（常规 8:1 模糊仍为 4，直接命中 shrink.comp 的 4x4 常量展开快路径），避免大半径模糊跳过像素引起滚动闪烁
+ auto tap=[](float a,float b){ int n=(int)(a/b/2+.99f); return n<1?1:n>16?16:n; }; u.taps[0]=tap(fw,w); u.taps[1]=tap(fh,h);
  const VkShaderStageFlags both=VK_SHADER_STAGE_COMPUTE_BIT|VK_SHADER_STAGE_FRAGMENT_BIT; auto bind=[&](VkPipelineBindPoint at,VkImageView from,VkImageLayout fl,VkImageView to){ VkDescriptorImageInfo a={b->smp,from,fl},o={VK_NULL_HANDLE,to,VK_IMAGE_LAYOUT_GENERAL}; VkWriteDescriptorSet ws[2]={{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,VK_NULL_HANDLE,0,0,1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,&a},{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,VK_NULL_HANDLE,1,0,1,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,&o}}; D(vkCmdPushDescriptorSetKHR)(c,at,b->lay,b->set_index,to?2:1,ws); };
  // 恢复原版全阶段完整内存屏障，消除缩窄屏障引发的跨阶段毛玻璃读写竞态闪屏
  D(vkCmdEndRenderPass)(c); VkImageMemoryBarrier ib[2]; for(int k=0;k<2;k++)ib[k]={VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,0,VK_ACCESS_SHADER_WRITE_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,im[k],{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};

@@ -12,7 +12,7 @@ extern "C" int HiLogPrint(int type,int level,unsigned domain,const char*tag,cons
 enum { ST_NATIVE_BUFFER=1000453001, ST_SWAPCHAIN_IMAGE=1000453002 }; // VK_OHOS_native_buffer is not in the public headers
 struct VkNativeBufferOHOS { VkStructureType sType; const void*pNext; BufferHandle*handle; };
 #define API static VKAPI_ATTR
-static PFN_vkGetInstanceProcAddr tu_gipa; static PFN_GetPhysicalDeviceProcAddr tu_gpdpa; static PFN_vkGetDeviceProcAddr tu_gdpa; static VkInstance inst; static VkDevice dev0;
+static PFN_vkGetInstanceProcAddr tu_gipa; static PFN_GetPhysicalDeviceProcAddr tu_gpdpa; static PFN_vkGetDeviceProcAddr tu_gdpa; static VkInstance inst; static VkDevice dev0; static u32 dev_gen=1;
 static bool mali; static bool loaded_ok; static pthread_once_t load_once=PTHREAD_ONCE_INIT;
 // 队列 -> 设备映射表，支持多设备场景准确归属 VkDevice（避免硬编码全局 dev0）
 struct QMap { VkQueue q; VkDevice d; }; static QMap qmap[32]; static Lock ql;
@@ -68,15 +68,19 @@ static void load_init(){
 }
 static bool load(){ pthread_once(&load_once,load_init); return loaded_ok; }
 #define I(n) ((PFN_##n)tu_gipa(inst,#n))                                                        // the driver's own function
-// 使用原子指针缓存避免 -fno-threadsafe-statics 下 C++ 局部静态初始化竞争
-#define D(n) ([]()->PFN_##n{ static PFN_##n f; PFN_##n p=__atomic_load_n(&f,__ATOMIC_ACQUIRE); if(!p){ auto gd=__atomic_load_n(&tu_gdpa,__ATOMIC_ACQUIRE); auto d=__atomic_load_n(&dev0,__ATOMIC_ACQUIRE); p=gd&&d?(PFN_##n)gd(d,#n):nullptr; if(p)__atomic_store_n(&f,p,__ATOMIC_RELEASE); } return p; }())
+// 按传入设备 d 动态解析设备函数指针，避免多设备或 dev0 重建时调错分派表
+#define D_ON(d,n) ([&]()->PFN_##n{ auto gd=__atomic_load_n(&tu_gdpa,__ATOMIC_ACQUIRE); return (d)&&gd?(PFN_##n)gd((d),#n):nullptr; }())
+// 使用原子指针与 dev_gen 代际缓存：避免 -fno-threadsafe-statics 下竞争，且 dev0 销毁/重建后自动刷新
+#define D(n) ([]()->PFN_##n{ static PFN_##n f; static u32 fg; u32 g=__atomic_load_n(&dev_gen,__ATOMIC_ACQUIRE); PFN_##n p=__atomic_load_n(&f,__ATOMIC_ACQUIRE); if(!p||__atomic_load_n(&fg,__ATOMIC_RELAXED)!=g){ auto gd=__atomic_load_n(&tu_gdpa,__ATOMIC_ACQUIRE); auto d=__atomic_load_n(&dev0,__ATOMIC_ACQUIRE); p=gd&&d?(PFN_##n)gd(d,#n):nullptr; if(p){ __atomic_store_n(&f,p,__ATOMIC_RELEASE); __atomic_store_n(&fg,g,__ATOMIC_RELEASE); } } return p; }())
 static const VkBaseInStructure*find(const void*p,int t){ for(auto*s=(const VkBaseInStructure*)p;s;s=s->pNext)if((int)s->sType==t)return s; return nullptr; }
 // a chain without what only HarmonyOS knows. The structures belong to the caller, so the links are put back afterwards
 struct Without { struct { VkBaseInStructure*at; const VkBaseInStructure*was; } u[16]; int n=0; const void*head; Without(const void*p){ head=p; VkBaseInStructure*prev=nullptr; for(auto*s=(VkBaseInStructure*)p;s;s=(VkBaseInStructure*)s->pNext){ int t=(int)s->sType; bool ours=t==ST_NATIVE_BUFFER||t==ST_SWAPCHAIN_IMAGE||(t>=1000452000&&t<1000453000)||t==VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO||t==VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO||t==VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_OHOS||t==VK_STRUCTURE_TYPE_IMPORT_NATIVE_BUFFER_INFO_OHOS; if(!ours){ prev=s; continue; } if(!prev)head=s->pNext; else if(n<16){ u[n++]={prev,prev->pNext}; prev->pNext=s->pNext; } } } ~Without(){ while(n)n--,u[n].at->pNext=u[n].was; } };
 // ---- what has to be remembered about a picture ----
-struct Pic { u64 h; int fmt; VkDeviceMemory own; Pic*next; }; static Pic*pics[1024]; static Lock pl; static u32 slot(u64 h){ return (h>>4^h>>14)&1023; }
-static void pic_add(u64 h,int fmt,VkDeviceMemory own){ Pic*p=(Pic*)calloc(1,sizeof(Pic)); if(!p)return; p->h=h; p->fmt=fmt; p->own=own; pl.lock(); p->next=pics[slot(h)]; pics[slot(h)]=p; pl.unlock(); }
-static bool pic_get(u64 h,Pic*o,bool take=false){ pl.lock(); for(Pic**p=&pics[slot(h)];*p;p=&(*p)->next)if((*p)->h==h){ Pic*q=*p; *o=*q; if(take){ *p=q->next; free(q); } pl.unlock(); return true; } pl.unlock(); return false; }
+// 归属 VkDevice 防止设备销毁重建与句柄地址复用时跨设备误命中旧记录
+struct Pic { VkDevice d; u64 h; int fmt; VkDeviceMemory own; Pic*next; }; static Pic*pics[1024]; static Lock pl; static u32 slot(u64 h){ return (h>>4^h>>14)&1023; }
+static void pic_add(VkDevice d,u64 h,int fmt,VkDeviceMemory own){ Pic*p=(Pic*)calloc(1,sizeof(Pic)); if(!p)return; p->d=d; p->h=h; p->fmt=fmt; p->own=own; pl.lock(); p->next=pics[slot(h)]; pics[slot(h)]=p; pl.unlock(); }
+static bool pic_get(VkDevice d,u64 h,Pic*o,bool take=false){ pl.lock(); for(Pic**p=&pics[slot(h)];*p;p=&(*p)->next)if((*p)->h==h&&(*p)->d==d){ Pic*q=*p; *o=*q; if(take){ *p=q->next; free(q); } pl.unlock(); return true; } pl.unlock(); return false; }
+static void pic_drop_dev(VkDevice d,PFN_vkFreeMemory df){ if(!d)return; Pic*dead=nullptr; pl.lock(); for(auto&head:pics)for(Pic**p=&head;*p;){ if((*p)->d==d){ Pic*q=*p; *p=q->next; q->next=dead; dead=q; } else p=&(*p)->next; } pl.unlock(); while(dead){ Pic*q=dead; dead=q->next; if(q->own&&df)df(d,q->own,nullptr); free(q); } }
 static VkFormat vkfmt(int f){ switch(f){ case 3:return VK_FORMAT_R5G6B5_UNORM_PACK16; case 11:case 12:return VK_FORMAT_R8G8B8A8_UNORM; case 13:return VK_FORMAT_R8G8B8_UNORM; case 19:case 20:return VK_FORMAT_B8G8R8A8_UNORM; case 34:return VK_FORMAT_A2B10G10R10_UNORM_PACK32; case 39:return VK_FORMAT_R16G16B16A16_SFLOAT; case 24:case 25:return VK_FORMAT_G8_B8R8_2PLANE_420_UNORM; case 35:case 36:return VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16; } return VK_FORMAT_UNDEFINED; }
 static u32 pixel(VkFormat f){ switch((int)f){ case VK_FORMAT_R8_UNORM:return 1; case VK_FORMAT_R5G6B5_UNORM_PACK16:case VK_FORMAT_R8G8_UNORM:return 2; case VK_FORMAT_R8G8B8_UNORM:return 3; case VK_FORMAT_R16G16B16A16_SFLOAT:case VK_FORMAT_R16G16B16A16_UNORM:return 8; } return 4; }
 static int ext_of(const void*p){ auto*e=(const VkExternalFormatOHOS*)find(p,VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_OHOS); return e?(int)e->externalFormat:0; }
@@ -92,12 +96,20 @@ static BufferHandle*handle_of(const void*b){
   return p?p(b):nullptr;
 }
 // ---- memory: a HarmonyOS buffer is a dma-buf ----
-// 同一 VkDevice 下所有 dma-buf 的 memoryTypeBits 恒定，首次查询后按设备缓存，避免每次导入外部图像重复走 vkGetMemoryFdPropertiesKHR
+// 同一 VkDevice 下所有 dma-buf 的 memoryTypeBits 恒定，首次查询后按设备缓存；设备销毁时清理防止地址复用命中过期值
 static struct { VkDevice d; u32 bits; } dma_bits_cache[4];
+static void dma_bits_drop_dev(VkDevice d){
+  if(!d)return;
+  for(auto&e:dma_bits_cache){
+    VkDevice exp=d;
+    if(__atomic_compare_exchange_n(&e.d,&exp,(VkDevice)VK_NULL_HANDLE,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED))
+      __atomic_store_n(&e.bits,0,__ATOMIC_RELEASE);
+  }
+}
 static u32 fd_types(VkDevice d,int fd){
   for(auto&e:dma_bits_cache)if(__atomic_load_n(&e.d,__ATOMIC_ACQUIRE)==d)return __atomic_load_n(&e.bits,__ATOMIC_RELAXED);
   VkMemoryFdPropertiesKHR p={VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR,nullptr,0};
-  auto f=D(vkGetMemoryFdPropertiesKHR);
+  auto f=D_ON(d,vkGetMemoryFdPropertiesKHR);
   u32 bits=f&&!f(d,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,fd,&p)?p.memoryTypeBits:0;
   if(bits&&d){
     for(auto&e:dma_bits_cache){
@@ -189,17 +201,17 @@ API VkResult x_vkCreateImage(VkDevice d,const VkImageCreateInfo*ci,const VkAlloc
   const BufferHandle*h=nb?nb->handle:nullptr; VkImageCreateInfo k=*ci; int fmt=h?h->format:ext; if(k.format==VK_FORMAT_UNDEFINED)k.format=vkfmt(fmt); bool yuv=k.format==VK_FORMAT_G8_B8R8_2PLANE_420_UNORM||k.format==VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16;
   u32 px=yuv?(k.format==VK_FORMAT_G8_B8R8_2PLANE_420_UNORM?1:2):pixel(k.format); u64 st=h?(u64)h->stride:yuv?(k.extent.width*px+255)&~255ull:asked.w==(int)k.extent.width&&asked.h==(int)k.extent.height&&asked.stride>=k.extent.width*px?asked.stride:d_row(k.extent.width*px,px); VkSubresourceLayout pls[2]; memset(pls,0,sizeof pls); pls[0].rowPitch=pls[1].rowPitch=st; pls[1].offset=st*((k.extent.height+1)&~1u); // as drivers/display/gralloc.cc lays them out
   Without w(ci->pNext); VkImageDrmFormatModifierExplicitCreateInfoEXT m={VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,w.head,0,yuv?2u:1u,pls}; VkExternalMemoryImageCreateInfo e={VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,&m,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT}; k.pNext=&e; k.tiling=VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT; VkResult r=D(vkCreateImage)(d,&k,c,o); if(r){ LOG(6,"picture %{public}ux%{public}u format %{public}d: %{public}d",k.extent.width,k.extent.height,k.format,r); return r; }
-  VkDeviceMemory own=VK_NULL_HANDLE; if(h&&h->fd>=0){ r=import(d,h,nullptr,&own); if(!r)r=D(vkBindImageMemory)(d,*o,own,0); if(r){ D(vkDestroyImage)(d,*o,c); if(own)D(vkFreeMemory)(d,own,nullptr); return r; } } pic_add((u64)*o,fmt,own); return VK_SUCCESS; }
-API void x_vkDestroyImage(VkDevice d,VkImage i,const VkAllocationCallbacks*c){ Pic p={}; bool k=i&&pic_get((u64)i,&p,true); D(vkDestroyImage)(d,i,c); if(k&&p.own)D(vkFreeMemory)(d,p.own,nullptr); }
+  VkDeviceMemory own=VK_NULL_HANDLE; if(h&&h->fd>=0){ r=import(d,h,nullptr,&own); if(!r)r=D_ON(d,vkBindImageMemory)(d,*o,own,0); if(r){ D_ON(d,vkDestroyImage)(d,*o,c); if(own)D_ON(d,vkFreeMemory)(d,own,nullptr); return r; } } pic_add(d,(u64)*o,fmt,own); return VK_SUCCESS; }
+API void x_vkDestroyImage(VkDevice d,VkImage i,const VkAllocationCallbacks*c){ Pic p={}; bool k=i&&pic_get(d,(u64)i,&p,true); D_ON(d,vkDestroyImage)(d,i,c); if(k&&p.own)D_ON(d,vkFreeMemory)(d,p.own,nullptr); }
 API VkResult x_vkBindImageMemory(VkDevice d,VkImage image,VkDeviceMemory memory,VkDeviceSize memoryOffset){
   if(check_bind_oob(d,image,memory,memoryOffset))return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-  return D(vkBindImageMemory)(d,image,memory,memoryOffset);
+  return D_ON(d,vkBindImageMemory)(d,image,memory,memoryOffset);
 }
-API VkResult x_vkBindImageMemory2(VkDevice d,u32 n,const VkBindImageMemoryInfo*b){ for(u32 i=0;i<n;i++){ auto*nb=(const VkNativeBufferOHOS*)find(b[i].pNext,ST_NATIVE_BUFFER); Pic p={}; if(nb&&nb->handle){ if(pic_get((u64)b[i].image,&p)&&p.own)continue; VkDeviceMemory m; VkResult r=import(d,nb->handle,nullptr,&m); if(!r)r=D(vkBindImageMemory)(d,b[i].image,m,0); if(r)return r; pic_get((u64)b[i].image,&p,true); pic_add((u64)b[i].image,p.fmt?p.fmt:nb->handle->format,m); continue; } if(!b[i].memory)continue;
+API VkResult x_vkBindImageMemory2(VkDevice d,u32 n,const VkBindImageMemoryInfo*b){ for(u32 i=0;i<n;i++){ auto*nb=(const VkNativeBufferOHOS*)find(b[i].pNext,ST_NATIVE_BUFFER); Pic p={}; if(nb&&nb->handle){ if(pic_get(d,(u64)b[i].image,&p)&&p.own)continue; VkDeviceMemory m; VkResult r=import(d,nb->handle,nullptr,&m); if(!r)r=D_ON(d,vkBindImageMemory)(d,b[i].image,m,0); if(r)return r; pic_get(d,(u64)b[i].image,&p,true); pic_add(d,(u64)b[i].image,p.fmt?p.fmt:nb->handle->format,m); continue; } if(!b[i].memory)continue;
   // Mali 绑定前校验 offset + 图像所需内存 <= VkDeviceMemory 真实大小，防止 PanVK 对 AFBC header memset 越界触发 ArkWeb SEGV_ACCERR 崩溃
   if(check_bind_oob(d,b[i].image,b[i].memory,b[i].memoryOffset))return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-  if(VkResult r=D(vkBindImageMemory2)(d,1,b+i))return r; } return VK_SUCCESS; }
-API VkResult x_vkCreateImageView(VkDevice d,const VkImageViewCreateInfo*c,const VkAllocationCallbacks*a,VkImageView*o){ VkImageViewCreateInfo v=*c; Pic p={}; if(v.format==VK_FORMAT_UNDEFINED&&pic_get((u64)v.image,&p))v.format=vkfmt(p.fmt); return D(vkCreateImageView)(d,&v,a,o); }
+  if(VkResult r=D_ON(d,vkBindImageMemory2)(d,1,b+i))return r; } return VK_SUCCESS; }
+API VkResult x_vkCreateImageView(VkDevice d,const VkImageViewCreateInfo*c,const VkAllocationCallbacks*a,VkImageView*o){ VkImageViewCreateInfo v=*c; Pic p={}; if(v.format==VK_FORMAT_UNDEFINED&&pic_get(d,(u64)v.image,&p))v.format=vkfmt(p.fmt); return D_ON(d,vkCreateImageView)(d,&v,a,o); }
 // 25 and 36 are HarmonyOS' formats with red-difference first (NV21, what cameras give); Vulkan only knows the other order, so the two are exchanged here
 API VkResult x_vkCreateSamplerYcbcrConversion(VkDevice d,const VkSamplerYcbcrConversionCreateInfo*c,const VkAllocationCallbacks*a,VkSamplerYcbcrConversion*o){ VkSamplerYcbcrConversionCreateInfo v=*c; int e=ext_of(c->pNext); Without w(c->pNext); if(v.format==VK_FORMAT_UNDEFINED)v.format=vkfmt(e?e:24); if(e==25||e==36){ v.components.r=VK_COMPONENT_SWIZZLE_B; v.components.b=VK_COMPONENT_SWIZZLE_R; } v.pNext=w.head; return D(vkCreateSamplerYcbcrConversion)(d,&v,a,o); }
 API VkResult x_vkGetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice p,const VkPhysicalDeviceImageFormatInfo2*i,VkImageFormatProperties2*o){ auto*e=(const VkPhysicalDeviceExternalImageFormatInfo*)find(i->pNext,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO); bool ohos=e&&e->handleType==VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS; if(!ohos)return I(vkGetPhysicalDeviceImageFormatProperties2)(p,i,o); VkPhysicalDeviceImageFormatInfo2 k=*i; k.pNext=nullptr; VkResult r=I(vkGetPhysicalDeviceImageFormatProperties2)(p,&k,o); if(!r){ if(auto*x=(VkExternalImageFormatProperties*)find(o->pNext,VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES))x->externalMemoryProperties={VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT|VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,(VkExternalMemoryHandleTypeFlags)e->handleType,(VkExternalMemoryHandleTypeFlags)e->handleType}; if(auto*u=(VkNativeBufferUsageOHOS*)find(o->pNext,VK_STRUCTURE_TYPE_NATIVE_BUFFER_USAGE_OHOS))u->OHOSNativeBufferUsage=0x300; } return r; }
@@ -214,9 +226,10 @@ API VkResult x_vkGetSwapchainGrallocUsageOHOS(VkDevice,VkFormat,VkImageUsageFlag
 // waits on render_ready once for an image write barrier, then waits on render_ready a second time
 // in Present()'s layout-transition vkQueueSubmit (1 command buffer) on the same queue without re-signaling it.
 // Track only semaphores temporarily imported by vkAcquireImageOHOS and forgive at most one duplicate wait on the same queue.
-struct AcqSem { VkSemaphore s; VkQueue q; int st; u64 gen; }; // 0: unused, 1: acquired, 2: consumed once on q
+struct AcqSem { VkDevice d; VkSemaphore s; VkQueue q; int st; u64 gen; }; // 0: unused, 1: acquired, 2: consumed once on q
 static AcqSem acqs[64]; static u32 acq_at; static int nacq; static u64 acq_gen; static Lock acql;
-static void acq_set(VkSemaphore s){ if(!s)return; acql.lock(); AcqSem*z=nullptr,*old=nullptr; for(auto&e:acqs){ if(e.st&&e.s==s){ e.q=VK_NULL_HANDLE; e.st=1; e.gen=++acq_gen; acql.unlock(); return; } if(!e.st&&!z)z=&e; else if(e.st==2&&!old)old=&e; } AcqSem*e=z?z:old?old:&acqs[acq_at++&63]; if(!e->st)__atomic_add_fetch(&nacq,1,__ATOMIC_ACQ_REL); *e={s,VK_NULL_HANDLE,1,++acq_gen}; acql.unlock(); }
+static void acq_set(VkDevice d,VkSemaphore s){ if(!s)return; acql.lock(); AcqSem*z=nullptr,*old=nullptr; for(auto&e:acqs){ if(e.st&&e.s==s){ e.d=d; e.q=VK_NULL_HANDLE; e.st=1; e.gen=++acq_gen; acql.unlock(); return; } if(!e.st&&!z)z=&e; else if(e.st==2&&!old)old=&e; } AcqSem*e=z?z:old?old:&acqs[acq_at++&63]; if(!e->st)__atomic_add_fetch(&nacq,1,__ATOMIC_ACQ_REL); *e={d,s,VK_NULL_HANDLE,1,++acq_gen}; acql.unlock(); }
+static void acq_drop_dev(VkDevice d){ if(!d||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return; acql.lock(); for(auto&e:acqs)if(e.st&&e.d==d){ e={}; __atomic_sub_fetch(&nacq,1,__ATOMIC_ACQ_REL); } acql.unlock(); }
 static void acq_clear(VkSemaphore s){ if(!s||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return; acql.lock(); for(auto&e:acqs)if(e.st&&e.s==s){ e={}; __atomic_sub_fetch(&nacq,1,__ATOMIC_ACQ_REL); break; } acql.unlock(); }
 static void acq_snap(AcqSem out[64]){ acql.lock(); memcpy(out,acqs,sizeof acqs); acql.unlock(); }
 static bool acq_sim_wait(AcqSem snap[64],u64&dirty,VkSemaphore s,VkQueue q){ if(!s)return false; for(int i=0;i<64;i++)if(snap[i].st&&snap[i].s==s){ dirty|=1ull<<i; if(snap[i].st==1){ snap[i].st=2; snap[i].q=q; return false; } bool same=snap[i].st==2&&snap[i].q==q; snap[i].st=0; return same; } return false; }
@@ -240,7 +253,7 @@ API VkResult x_vkAcquireImageOHOS(VkDevice d,VkImage,int fd,VkSemaphore s,VkFenc
   }
   int g=s&&f&&fd>=0?fcntl(fd,F_DUPFD_CLOEXEC,0):fd;
   if(s&&f&&fd>=0&&g<0){ close(fd); return VK_ERROR_OUT_OF_HOST_MEMORY; }
-  if(s){ VkImportSemaphoreFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,nullptr,s,VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,g}; r=D(vkImportSemaphoreFdKHR)(d,&i); if(!r)acq_set(s); else if(g>=0)close(g); }
+  if(s){ VkImportSemaphoreFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,nullptr,s,VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,g}; r=D_ON(d,vkImportSemaphoreFdKHR)(d,&i); if(!r)acq_set(d,s); else if(g>=0)close(g); }
   if(f){ int q=s?fd:g; VkImportFenceFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,nullptr,f,VK_FENCE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,q}; VkResult z=D(vkImportFenceFdKHR)(d,&i); if(z&&q>=0)close(q); if(!r)r=z; }
   return r;
 }
@@ -323,38 +336,59 @@ API VkResult x_vkQueueBindSparse(VkQueue q,u32 n,const VkBindSparseInfo*b,VkFenc
   if(!r)acq_commit(snap,dirty);
   return r; }
 
+// 32 槽释放信号量池提升至文件作用域：设备销毁时同步回收归属该 VkDevice 的信号量，消除 UAF 与句柄复用风险
+static VkSemaphore rel_ring[32]; static VkDevice rel_dev[32]; static u32 rel_busy,rel_at; static Lock rel_l;
+static void rel_drop_dev(VkDevice d,PFN_vkDestroySemaphore dsem){
+  if(!d)return;
+  rel_l.lock();
+  for(u32 i=0;i<32;i++)if(rel_dev[i]==d){
+    if(!(rel_busy&(1u<<i))){
+      if(rel_ring[i]&&dsem)dsem(d,rel_ring[i],nullptr);
+      rel_ring[i]=VK_NULL_HANDLE; rel_dev[i]=VK_NULL_HANDLE;
+    } else {
+      rel_dev[i]=VK_NULL_HANDLE;
+    }
+  }
+  rel_l.unlock();
+}
 API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w,VkImage,int*fd){
-  // 32 槽信号量池按 busy 位图借出/归还：仅在取槽与还槽时极短持锁，无锁执行 vkQueueSubmit 与 vkGetSemaphoreFdKHR，避免多队列提交串行阻塞
-  static VkSemaphore ring[32]; static VkDevice ring_dev[32]; static u32 busy,at; static Lock l;
   VkPipelineStageFlags st_small[16]; VkPipelineStageFlags*st=st_small;
   if(n>16){ st=(VkPipelineStageFlags*)calloc(n,sizeof(VkPipelineStageFlags)); if(!st)return VK_ERROR_OUT_OF_HOST_MEMORY; }
   for(u32 i=0;i<n;i++)st[i]=VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   if(fd)*fd=-1;
   if(w)for(u32 i=0;i<n;i++)acq_clear(w[i]);
   VkDevice d=dev_of(q);
+  auto fn_cs=D_ON(d,vkCreateSemaphore);
+  auto fn_ds=D_ON(d,vkDestroySemaphore);
+  auto fn_qs=D_ON(d,vkQueueSubmit);
+  auto fn_gf=D_ON(d,vkGetSemaphoreFdKHR);
+  auto fn_wi=D_ON(d,vkQueueWaitIdle);
+  if(!fn_qs){ if(st!=st_small)free(st); return VK_ERROR_DEVICE_LOST; }
   VkSemaphore s=VK_NULL_HANDLE; int slot_idx=-1; bool ephemeral=false;
-  if(fd&&d){
-    l.lock();
+  if(fd&&d&&fn_cs&&fn_gf){
+    rel_l.lock();
     for(u32 tries=0;tries<32;tries++){
-      u32 idx=(at+tries)&31;
-      if(!(busy&(1u<<idx))){
-        at=(idx+1)&31; busy|=1u<<idx; slot_idx=(int)idx;
-        if(!ring[idx]||ring_dev[idx]!=d){
-          if(ring[idx]&&ring_dev[idx])D(vkDestroySemaphore)(ring_dev[idx],ring[idx],nullptr);
-          ring[idx]=VK_NULL_HANDLE; ring_dev[idx]=d;
+      u32 idx=(rel_at+tries)&31;
+      if(!(rel_busy&(1u<<idx))){
+        rel_at=(idx+1)&31; rel_busy|=1u<<idx; slot_idx=(int)idx;
+        if(!rel_ring[idx]||rel_dev[idx]!=d){
+          if(rel_ring[idx]&&rel_dev[idx]){
+            if(auto old_ds=D_ON(rel_dev[idx],vkDestroySemaphore))old_ds(rel_dev[idx],rel_ring[idx],nullptr);
+          }
+          rel_ring[idx]=VK_NULL_HANDLE; rel_dev[idx]=d;
           VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
           VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0};
-          if(D(vkCreateSemaphore)(d,&c,nullptr,&ring[idx]))ring[idx]=VK_NULL_HANDLE;
+          if(fn_cs(d,&c,nullptr,&rel_ring[idx]))rel_ring[idx]=VK_NULL_HANDLE;
         }
-        s=ring[idx];
+        s=rel_ring[idx];
         break;
       }
     }
-    l.unlock();
+    rel_l.unlock();
     if(slot_idx<0){
       VkExportSemaphoreCreateInfo e={VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,nullptr,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
       VkSemaphoreCreateInfo c={VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&e,0};
-      if(!D(vkCreateSemaphore)(d,&c,nullptr,&s))ephemeral=true; else s=VK_NULL_HANDLE;
+      if(!fn_cs(d,&c,nullptr,&s))ephemeral=true; else s=VK_NULL_HANDLE;
     }
   }
   // 与提交/绑定入口共享同一 16 槽 VkQueue 哈希分片锁，确保同队列严格串行
@@ -362,17 +396,29 @@ API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w
   {
     QLock lk(q);
     VkSubmitInfo b={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,n,w,st,0,nullptr,fd&&s?1u:0u,&s};
-    r=D(vkQueueSubmit)(q,1,&b,VK_NULL_HANDLE);
-    if(!r&&fd&&s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=D(vkGetSemaphoreFdKHR)(d,&g,fd); }
+    r=fn_qs(q,1,&b,VK_NULL_HANDLE);
+    if(!r&&fd){
+      if(s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=fn_gf?fn_gf(d,&g,fd):VK_ERROR_FEATURE_NOT_PRESENT; }
+      else {
+        // 无法导出 release fence 时不可静默放行未完成帧，回退等待队列空闲后再返回 -1 防闪屏撕裂
+        static u32 warned;
+        if(__atomic_add_fetch(&warned,1,__ATOMIC_RELAXED)<=5)LOG(5,"release image: no semaphore, waiting queue idle");
+        if(fn_wi)fn_wi(q);
+      }
+    }
   }
   if(slot_idx>=0){
-    l.lock();
-    // 提交或导出失败时信号量可能停留在 signaled 状态，销毁槽位避免污染后续复用
-    if(r&&ring[slot_idx]==s){ D(vkDestroySemaphore)(d,s,nullptr); ring[slot_idx]=VK_NULL_HANDLE; ring_dev[slot_idx]=VK_NULL_HANDLE; }
-    busy&=~(1u<<(u32)slot_idx);
-    l.unlock();
+    rel_l.lock();
+    // 提交或导出失败时信号量可能停留在 signaled 状态，销毁槽位避免污染后续复用（若设备已销毁则不重复调用）
+    if(rel_dev[slot_idx]==d){
+      if(r&&rel_ring[slot_idx]==s){ if(fn_ds)fn_ds(d,s,nullptr); rel_ring[slot_idx]=VK_NULL_HANDLE; rel_dev[slot_idx]=VK_NULL_HANDLE; }
+    } else if(rel_ring[slot_idx]==s&&rel_dev[slot_idx]==VK_NULL_HANDLE){
+      if(fn_ds)fn_ds(d,s,nullptr); rel_ring[slot_idx]=VK_NULL_HANDLE;
+    }
+    rel_busy&=~(1u<<(u32)slot_idx);
+    rel_l.unlock();
   }
-  else if(ephemeral&&s)D(vkDestroySemaphore)(d,s,nullptr);
+  else if(ephemeral&&s&&fn_ds)fn_ds(d,s,nullptr);
   if(st!=st_small)free(st);
   return r;
 }
@@ -465,13 +511,31 @@ API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,cons
     ro_dev_set(*o,ro_ok);
     LOG(4,"device created: mali=%{public}d roaa=%{public}d (phys=%{public}d inj_ext=%{public}d inj_feat=%{public}d)",
         mali?1:0,ro_ok?1:0,phys_ro?1:0,injected_ext?1:0,injected_feat?1:0);
-    VkDevice z=VK_NULL_HANDLE; __atomic_compare_exchange_n(&dev0,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+    VkDevice z=VK_NULL_HANDLE; if(__atomic_compare_exchange_n(&dev0,&z,*o,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))__atomic_add_fetch(&dev_gen,1,__ATOMIC_RELEASE);
   }
   else { LOG(6,"device: %{public}d",r); for(u32 i=0;i<k.enabledExtensionCount;i++)LOG(5,"asked for %{public}s",e[i]); }
   free(e); return r;
 }
-API void x_vkDestroyDevice(VkDevice d,const VkAllocationCallbacks*a){ ro_dev_del(d); q_drop_dev(d); mem_drop_dev(d); D(vkDestroyDevice)(d,a); }
 #include "blur.h"
+API void x_vkDestroyDevice(VkDevice d,const VkAllocationCallbacks*a){
+  auto g=__atomic_load_n(&tu_gdpa,__ATOMIC_ACQUIRE);
+  if(!d||!g)return;
+  auto dsem=(PFN_vkDestroySemaphore)g(d,"vkDestroySemaphore");
+  auto df=(PFN_vkFreeMemory)g(d,"vkFreeMemory");
+  auto ddev=(PFN_vkDestroyDevice)g(d,"vkDestroyDevice");
+  blur_drop(d,g);
+  pic_drop_dev(d,df);
+  acq_drop_dev(d);
+  rel_drop_dev(d,dsem);
+  ro_dev_del(d);
+  q_drop_dev(d);
+  mem_drop_dev(d);
+  dma_bits_drop_dev(d);
+  VkDevice exp=d;
+  if(__atomic_compare_exchange_n(&dev0,&exp,(VkDevice)VK_NULL_HANDLE,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED))
+    __atomic_add_fetch(&dev_gen,1,__ATOMIC_RELEASE);
+  if(ddev)ddev(d,a);
+}
 // ---- entry points ----
 // A shader that reads the pixel it draws over (an input attachment that is also the target): DDGR counts the edges of its paths that way, triangle over triangle.
 // Huawei's GPU keeps their order by itself, others only where the pipeline asks for it; without it icons and other paths vanish.
