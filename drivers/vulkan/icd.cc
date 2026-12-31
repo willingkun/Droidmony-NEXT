@@ -139,7 +139,7 @@ static VkResult import(VkDevice d,const BufferHandle*h,const void*next,VkDeviceM
   }
   VkImportMemoryFdInfoKHR im={VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,next,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,c};
   VkMemoryAllocateInfo a={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,&im,(VkDeviceSize)st.st_size,(u32)__builtin_ctz(bits)};
-  VkResult r=D(vkAllocateMemory)(d,&a,nullptr,o);
+  VkResult r=D_ON(d,vkAllocateMemory)(d,&a,nullptr,o);
   if(r){
     close(c);
     LOG(6,"import failed: %{public}d fmt=%{public}d %{public}dx%{public}d usage=0x%{public}llx size=%{public}lld bits=0x%{public}x",
@@ -189,18 +189,18 @@ API VkResult x_vkAllocateMemory(VkDevice d,const VkMemoryAllocateInfo*a,const Vk
       if(mali&&!find(w.head,D_VK_DISPLAY_MARK)){ mark.pNext=(const VkBaseInStructure*)w.head; k.pNext=&mark; }
     }
   }
-  VkResult r=D(vkAllocateMemory)(d,&k,c,o);
+  VkResult r=D_ON(d,vkAllocateMemory)(d,&k,c,o);
   if(!r&&o&&*o)mem_add(d,*o,real_sz);
   return r;
 }
-API void x_vkFreeMemory(VkDevice d,VkDeviceMemory m,const VkAllocationCallbacks*c){ if(m)mem_del(d,m); D(vkFreeMemory)(d,m,c); }
+API void x_vkFreeMemory(VkDevice d,VkDeviceMemory m,const VkAllocationCallbacks*c){ if(m)mem_del(d,m); if(auto fn=D_ON(d,vkFreeMemory))fn(d,m,c); }
 // ---- pictures ----
 // A picture for a HarmonyOS buffer that is only named when the memory comes: its rows are those of the buffer this thread asked about just before
 static __thread struct { int w,h; u32 stride; } asked;
-API VkResult x_vkCreateImage(VkDevice d,const VkImageCreateInfo*ci,const VkAllocationCallbacks*c,VkImage*o){ auto*nb=(const VkNativeBufferOHOS*)find(ci->pNext,ST_NATIVE_BUFFER); auto*ex=(const VkExternalMemoryImageCreateInfo*)find(ci->pNext,VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO); int ext=ext_of(ci->pNext); bool shared=nb||ext||(ex&&(ex->handleTypes&VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS))||find(ci->pNext,ST_SWAPCHAIN_IMAGE); if(!shared)return D(vkCreateImage)(d,ci,c,o); // not DMA_BUF images: Mesa Zink's YUV video frames carry their own plane offsets
+API VkResult x_vkCreateImage(VkDevice d,const VkImageCreateInfo*ci,const VkAllocationCallbacks*c,VkImage*o){ auto*nb=(const VkNativeBufferOHOS*)find(ci->pNext,ST_NATIVE_BUFFER); auto*ex=(const VkExternalMemoryImageCreateInfo*)find(ci->pNext,VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO); int ext=ext_of(ci->pNext); bool shared=nb||ext||(ex&&(ex->handleTypes&VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS))||find(ci->pNext,ST_SWAPCHAIN_IMAGE); if(!shared)return D_ON(d,vkCreateImage)(d,ci,c,o); // not DMA_BUF images: Mesa Zink's YUV video frames carry their own plane offsets
   const BufferHandle*h=nb?nb->handle:nullptr; VkImageCreateInfo k=*ci; int fmt=h?h->format:ext; if(k.format==VK_FORMAT_UNDEFINED)k.format=vkfmt(fmt); bool yuv=k.format==VK_FORMAT_G8_B8R8_2PLANE_420_UNORM||k.format==VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16;
   u32 px=yuv?(k.format==VK_FORMAT_G8_B8R8_2PLANE_420_UNORM?1:2):pixel(k.format); u64 st=h?(u64)h->stride:yuv?(k.extent.width*px+255)&~255ull:asked.w==(int)k.extent.width&&asked.h==(int)k.extent.height&&asked.stride>=k.extent.width*px?asked.stride:d_row(k.extent.width*px,px); VkSubresourceLayout pls[2]; memset(pls,0,sizeof pls); pls[0].rowPitch=pls[1].rowPitch=st; pls[1].offset=st*((k.extent.height+1)&~1u); // as drivers/display/gralloc.cc lays them out
-  Without w(ci->pNext); VkImageDrmFormatModifierExplicitCreateInfoEXT m={VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,w.head,0,yuv?2u:1u,pls}; VkExternalMemoryImageCreateInfo e={VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,&m,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT}; k.pNext=&e; k.tiling=VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT; VkResult r=D(vkCreateImage)(d,&k,c,o); if(r){ LOG(6,"picture %{public}ux%{public}u format %{public}d: %{public}d",k.extent.width,k.extent.height,k.format,r); return r; }
+  Without w(ci->pNext); VkImageDrmFormatModifierExplicitCreateInfoEXT m={VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,w.head,0,yuv?2u:1u,pls}; VkExternalMemoryImageCreateInfo e={VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,&m,VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT}; k.pNext=&e; k.tiling=VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT; VkResult r=D_ON(d,vkCreateImage)(d,&k,c,o); if(r){ LOG(6,"picture %{public}ux%{public}u format %{public}d: %{public}d",k.extent.width,k.extent.height,k.format,r); return r; }
   VkDeviceMemory own=VK_NULL_HANDLE; if(h&&h->fd>=0){ r=import(d,h,nullptr,&own); if(!r)r=D_ON(d,vkBindImageMemory)(d,*o,own,0); if(r){ D_ON(d,vkDestroyImage)(d,*o,c); if(own)D_ON(d,vkFreeMemory)(d,own,nullptr); return r; } } pic_add(d,(u64)*o,fmt,own); return VK_SUCCESS; }
 API void x_vkDestroyImage(VkDevice d,VkImage i,const VkAllocationCallbacks*c){ Pic p={}; bool k=i&&pic_get(d,(u64)i,&p,true); D_ON(d,vkDestroyImage)(d,i,c); if(k&&p.own)D_ON(d,vkFreeMemory)(d,p.own,nullptr); }
 API VkResult x_vkBindImageMemory(VkDevice d,VkImage image,VkDeviceMemory memory,VkDeviceSize memoryOffset){
@@ -213,7 +213,7 @@ API VkResult x_vkBindImageMemory2(VkDevice d,u32 n,const VkBindImageMemoryInfo*b
   if(VkResult r=D_ON(d,vkBindImageMemory2)(d,1,b+i))return r; } return VK_SUCCESS; }
 API VkResult x_vkCreateImageView(VkDevice d,const VkImageViewCreateInfo*c,const VkAllocationCallbacks*a,VkImageView*o){ VkImageViewCreateInfo v=*c; Pic p={}; if(v.format==VK_FORMAT_UNDEFINED&&pic_get(d,(u64)v.image,&p))v.format=vkfmt(p.fmt); return D_ON(d,vkCreateImageView)(d,&v,a,o); }
 // 25 and 36 are HarmonyOS' formats with red-difference first (NV21, what cameras give); Vulkan only knows the other order, so the two are exchanged here
-API VkResult x_vkCreateSamplerYcbcrConversion(VkDevice d,const VkSamplerYcbcrConversionCreateInfo*c,const VkAllocationCallbacks*a,VkSamplerYcbcrConversion*o){ VkSamplerYcbcrConversionCreateInfo v=*c; int e=ext_of(c->pNext); Without w(c->pNext); if(v.format==VK_FORMAT_UNDEFINED)v.format=vkfmt(e?e:24); if(e==25||e==36){ v.components.r=VK_COMPONENT_SWIZZLE_B; v.components.b=VK_COMPONENT_SWIZZLE_R; } v.pNext=w.head; return D(vkCreateSamplerYcbcrConversion)(d,&v,a,o); }
+API VkResult x_vkCreateSamplerYcbcrConversion(VkDevice d,const VkSamplerYcbcrConversionCreateInfo*c,const VkAllocationCallbacks*a,VkSamplerYcbcrConversion*o){ VkSamplerYcbcrConversionCreateInfo v=*c; int e=ext_of(c->pNext); Without w(c->pNext); if(v.format==VK_FORMAT_UNDEFINED)v.format=vkfmt(e?e:24); if(e==25||e==36){ v.components.r=VK_COMPONENT_SWIZZLE_B; v.components.b=VK_COMPONENT_SWIZZLE_R; } v.pNext=w.head; return D_ON(d,vkCreateSamplerYcbcrConversion)(d,&v,a,o); }
 API VkResult x_vkGetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice p,const VkPhysicalDeviceImageFormatInfo2*i,VkImageFormatProperties2*o){ auto*e=(const VkPhysicalDeviceExternalImageFormatInfo*)find(i->pNext,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO); bool ohos=e&&e->handleType==VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS; if(!ohos)return I(vkGetPhysicalDeviceImageFormatProperties2)(p,i,o); VkPhysicalDeviceImageFormatInfo2 k=*i; k.pNext=nullptr; VkResult r=I(vkGetPhysicalDeviceImageFormatProperties2)(p,&k,o); if(!r){ if(auto*x=(VkExternalImageFormatProperties*)find(o->pNext,VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES))x->externalMemoryProperties={VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT|VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,(VkExternalMemoryHandleTypeFlags)e->handleType,(VkExternalMemoryHandleTypeFlags)e->handleType}; if(auto*u=(VkNativeBufferUsageOHOS*)find(o->pNext,VK_STRUCTURE_TYPE_NATIVE_BUFFER_USAGE_OHOS))u->OHOSNativeBufferUsage=0x300; } return r; }
 // ---- HarmonyOS' own entries ----
 API VkResult x_vkGetNativeBufferPropertiesOHOS(VkDevice d,const OH_NativeBuffer*b,VkNativeBufferPropertiesOHOS*o){ BufferHandle*h=handle_of(b); struct stat st; if(!h||h->fd<0||fstat(h->fd,&st)||st.st_size<=0)return VK_ERROR_INVALID_EXTERNAL_HANDLE; o->allocationSize=(VkDeviceSize)st.st_size; o->memoryTypeBits=fd_types(d,h->fd); asked={h->width,h->height,(u32)h->stride}; if(auto*f=(VkNativeBufferFormatPropertiesOHOS*)find(o->pNext,VK_STRUCTURE_TYPE_NATIVE_BUFFER_FORMAT_PROPERTIES_OHOS)){ int m=h->format; bool yuv=m==24||m==25||m==35||m==36; f->format=yuv?VK_FORMAT_UNDEFINED:vkfmt(m); f->externalFormat=f->format==VK_FORMAT_UNDEFINED?(u64)m:0;
@@ -254,18 +254,18 @@ API VkResult x_vkAcquireImageOHOS(VkDevice d,VkImage,int fd,VkSemaphore s,VkFenc
   int g=s&&f&&fd>=0?fcntl(fd,F_DUPFD_CLOEXEC,0):fd;
   if(s&&f&&fd>=0&&g<0){ close(fd); return VK_ERROR_OUT_OF_HOST_MEMORY; }
   if(s){ VkImportSemaphoreFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,nullptr,s,VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,g}; r=D_ON(d,vkImportSemaphoreFdKHR)(d,&i); if(!r)acq_set(d,s); else if(g>=0)close(g); }
-  if(f){ int q=s?fd:g; VkImportFenceFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,nullptr,f,VK_FENCE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,q}; VkResult z=D(vkImportFenceFdKHR)(d,&i); if(z&&q>=0)close(q); if(!r)r=z; }
+  if(f){ int q=s?fd:g; VkImportFenceFdInfoKHR i={VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,nullptr,f,VK_FENCE_IMPORT_TEMPORARY_BIT,VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,q}; auto fn=D_ON(d,vkImportFenceFdKHR); VkResult z=fn?fn(d,&i):VK_ERROR_DEVICE_LOST; if(z&&q>=0)close(q); if(!r)r=z; }
   return r;
 }
-API void x_vkDestroySemaphore(VkDevice d,VkSemaphore s,const VkAllocationCallbacks*c){ acq_clear(s); D(vkDestroySemaphore)(d,s,c); }
-API VkResult x_vkImportSemaphoreFdKHR(VkDevice d,const VkImportSemaphoreFdInfoKHR*i){ VkResult r=D(vkImportSemaphoreFdKHR)(d,i); if(!r&&i)acq_clear(i->semaphore); return r; }
-API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ QLock lk(q); if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return D(vkQueueSubmit)(q,n,b,f);
+API void x_vkDestroySemaphore(VkDevice d,VkSemaphore s,const VkAllocationCallbacks*c){ acq_clear(s); if(auto fn=D_ON(d,vkDestroySemaphore))fn(d,s,c); }
+API VkResult x_vkImportSemaphoreFdKHR(VkDevice d,const VkImportSemaphoreFdInfoKHR*i){ auto fn=D_ON(d,vkImportSemaphoreFdKHR); VkResult r=fn?fn(d,i):VK_ERROR_DEVICE_LOST; if(!r&&i)acq_clear(i->semaphore); return r; }
+API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ QLock lk(q); VkDevice d=dev_of(q); auto go=D_ON(d,vkQueueSubmit); if(!go)return VK_ERROR_DEVICE_LOST; if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return go(q,n,b,f);
   size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0)||!add_ok(ts,b[i].pSignalSemaphores?b[i].signalSemaphoreCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
-  if(!tw&&!ts)return D(vkQueueSubmit)(q,n,b,f);
+  if(!tw&&!ts)return go(q,n,b,f);
   u8 ds[64]; u8*dr=tw<=64?ds:(u8*)calloc(tw,1); if(!dr)return VK_ERROR_OUT_OF_HOST_MEMORY; bool any=false;
   AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
-  size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0; for(u32 j=0;j<wc;j++){ bool d=acq_sim_wait(snap,dirty,b[i].pWaitSemaphores[j],q); dr[o+j]=d; any|=d; } if(b[i].pSignalSemaphores)for(u32 j=0;j<b[i].signalSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphores[j]); o+=wc; }
-  if(!any){ if(dr!=ds)free(dr); VkResult r=D(vkQueueSubmit)(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
+  size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0; for(u32 j=0;j<wc;j++){ bool d_w=acq_sim_wait(snap,dirty,b[i].pWaitSemaphores[j],q); dr[o+j]=d_w; any|=d_w; } if(b[i].pSignalSemaphores)for(u32 j=0;j<b[i].signalSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphores[j]); o+=wc; }
+  if(!any){ if(dr!=ds)free(dr); VkResult r=go(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
   // Pre-scan per-batch pNext chains so caller structs are never mutated in place.
   size_t pbytes=0,tvn=0,dgn=0; u8 bks[16]; u8*bk=n<=16?bks:(u8*)calloc(n,1); if(!bk){ if(dr!=ds)free(dr); return VK_ERROR_OUT_OF_HOST_MEMORY; }
   o=0; bool can_drop=false;
@@ -279,7 +279,7 @@ API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ QL
         if(s==last)break; }
       if(ok&&add_ok(pbytes,nb)&&add_ok(tvn,nt)&&add_ok(dgn,nd)){ bk[i]=last?2:1; can_drop=true; } }
     o+=cnt; }
-  if(!can_drop){ if(bk!=bks)free(bk); if(dr!=ds)free(dr); VkResult r=D(vkQueueSubmit)(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
+  if(!can_drop){ if(bk!=bks)free(bk); if(dr!=ds)free(dr); VkResult r=go(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
   acq_log_drop();
   VkSubmitInfo sbs[16]; VkSubmitInfo*sb=n<=16?sbs:(VkSubmitInfo*)calloc(n,sizeof *sb);
   VkSemaphore wss[64]; VkSemaphore*ws=tw<=64?wss:(VkSemaphore*)calloc(tw,sizeof *ws);
@@ -302,17 +302,17 @@ API VkResult x_vkQueueSubmit(VkQueue q,u32 n,const VkSubmitInfo*b,VkFence f){ QL
         sb[i].pNext=head; }
       wo+=k; }
     o+=cnt; }
-  VkResult r=D(vkQueueSubmit)(q,n,sb,f);
+  VkResult r=go(q,n,sb,f);
   if(dg!=dgs)free(dg); if(tv!=tvs)free(tv); if(pb!=pbs)free(pb); if(sm!=sms)free(sm); if(ws!=wss)free(ws); if(sb!=sbs)free(sb); if(bk!=bks)free(bk); if(dr!=ds)free(dr);
   if(!r)acq_commit(snap,dirty);
   return r; }
-API VkResult x_vkQueueSubmit2(VkQueue q,u32 n,const VkSubmitInfo2*b,VkFence f){ QLock lk(q); auto go=D(vkQueueSubmit2); if(!go)go=D(vkQueueSubmit2KHR); if(!go)return VK_ERROR_FEATURE_NOT_PRESENT;
+API VkResult x_vkQueueSubmit2(VkQueue q,u32 n,const VkSubmitInfo2*b,VkFence f){ QLock lk(q); VkDevice d=dev_of(q); auto go=D_ON(d,vkQueueSubmit2); if(!go)go=D_ON(d,vkQueueSubmit2KHR); if(!go)return VK_ERROR_FEATURE_NOT_PRESENT;
   if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return go(q,n,b,f);
   size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphoreInfos?b[i].waitSemaphoreInfoCount:0)||!add_ok(ts,b[i].pSignalSemaphoreInfos?b[i].signalSemaphoreInfoCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
   if(!tw&&!ts)return go(q,n,b,f);
   u8 ds[64]; u8*dr=tw<=64?ds:(u8*)calloc(tw,1); if(!dr)return VK_ERROR_OUT_OF_HOST_MEMORY; bool any=false;
   AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
-  size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphoreInfos?b[i].waitSemaphoreInfoCount:0; for(u32 j=0;j<wc;j++){ bool d=acq_sim_wait(snap,dirty,b[i].pWaitSemaphoreInfos[j].semaphore,q); dr[o+j]=d; any|=d; } if(b[i].pSignalSemaphoreInfos)for(u32 j=0;j<b[i].signalSemaphoreInfoCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphoreInfos[j].semaphore); o+=wc; }
+  size_t o=0; for(u32 i=0;i<n;i++){ u32 wc=b[i].pWaitSemaphoreInfos?b[i].waitSemaphoreInfoCount:0; for(u32 j=0;j<wc;j++){ bool d_w=acq_sim_wait(snap,dirty,b[i].pWaitSemaphoreInfos[j].semaphore,q); dr[o+j]=d_w; any|=d_w; } if(b[i].pSignalSemaphoreInfos)for(u32 j=0;j<b[i].signalSemaphoreInfoCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphoreInfos[j].semaphore); o+=wc; }
   if(!any){ if(dr!=ds)free(dr); VkResult r=go(q,n,b,f); if(!r)acq_commit(snap,dirty); return r; }
   acq_log_drop();
   VkSubmitInfo2 sbs[16]; VkSubmitInfo2*sb=n<=16?sbs:(VkSubmitInfo2*)calloc(n,sizeof *sb);
@@ -327,12 +327,12 @@ API VkResult x_vkQueueSubmit2(VkQueue q,u32 n,const VkSubmitInfo2*b,VkFence f){ 
   if(wi!=wis)free(wi); if(sb!=sbs)free(sb); if(dr!=ds)free(dr);
   if(!r)acq_commit(snap,dirty);
   return r; }
-API VkResult x_vkQueueBindSparse(VkQueue q,u32 n,const VkBindSparseInfo*b,VkFence f){ QLock lk(q); if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return D(vkQueueBindSparse)(q,n,b,f);
+API VkResult x_vkQueueBindSparse(VkQueue q,u32 n,const VkBindSparseInfo*b,VkFence f){ QLock lk(q); VkDevice d=dev_of(q); auto go=D_ON(d,vkQueueBindSparse); if(!go)return VK_ERROR_DEVICE_LOST; if(!n||!b||!__atomic_load_n(&nacq,__ATOMIC_ACQUIRE))return go(q,n,b,f);
   size_t tw=0,ts=0; for(u32 i=0;i<n;i++){ if(!add_ok(tw,b[i].pWaitSemaphores?b[i].waitSemaphoreCount:0)||!add_ok(ts,b[i].pSignalSemaphores?b[i].signalSemaphoreCount:0))return VK_ERROR_OUT_OF_HOST_MEMORY; }
-  if(!tw&&!ts)return D(vkQueueBindSparse)(q,n,b,f);
+  if(!tw&&!ts)return go(q,n,b,f);
   AcqSem snap[64]; acq_snap(snap); u64 dirty=0;
   for(u32 i=0;i<n;i++){ if(b[i].pWaitSemaphores)for(u32 j=0;j<b[i].waitSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pWaitSemaphores[j]); if(b[i].pSignalSemaphores)for(u32 j=0;j<b[i].signalSemaphoreCount;j++)acq_sim_clear(snap,dirty,b[i].pSignalSemaphores[j]); }
-  VkResult r=D(vkQueueBindSparse)(q,n,b,f);
+  VkResult r=go(q,n,b,f);
   if(!r)acq_commit(snap,dirty);
   return r; }
 
@@ -428,8 +428,8 @@ API VkResult x_vkCreateInstance(const VkInstanceCreateInfo*c,const VkAllocationC
 static const VkExtensionProperties own[]={{"VK_OHOS_native_buffer",11},{"VK_OHOS_external_memory",1}};
 static const char*const need[]={"VK_KHR_external_memory_fd","VK_EXT_external_memory_dma_buf","VK_EXT_image_drm_format_modifier","VK_KHR_external_semaphore_fd","VK_KHR_external_fence_fd","VK_KHR_push_descriptor"};
 API VkResult x_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p,const char*layer,u32*n,VkExtensionProperties*o){ auto f=I(vkEnumerateDeviceExtensionProperties); u32 k=0; VkResult r=f(p,layer,&k,nullptr); if(r)return r; VkExtensionProperties*t=(VkExtensionProperties*)calloc(k+2,sizeof(VkExtensionProperties)); if(!t)return VK_ERROR_OUT_OF_HOST_MEMORY; f(p,layer,&k,t); memcpy(t+k,own,sizeof own); k+=2; if(!o)*n=k; else { u32 c=*n<k?*n:k; memcpy(o,t,c*sizeof *t); *n=c; r=c<k?VK_INCOMPLETE:VK_SUCCESS; } free(t); return r; }
-API void x_vkGetDeviceQueue(VkDevice d,u32 f,u32 i,VkQueue*q){ D(vkGetDeviceQueue)(d,f,i,q); if(q)q_note(*q,d); }
-API void x_vkGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2*i,VkQueue*q){ D(vkGetDeviceQueue2)(d,i,q); if(q)q_note(*q,d); }
+API void x_vkGetDeviceQueue(VkDevice d,u32 f,u32 i,VkQueue*q){ if(auto fn=D_ON(d,vkGetDeviceQueue))fn(d,f,i,q); if(q)q_note(*q,d); }
+API void x_vkGetDeviceQueue2(VkDevice d,const VkDeviceQueueInfo2*i,VkQueue*q){ if(auto fn=D_ON(d,vkGetDeviceQueue2))fn(d,i,q); if(q)q_note(*q,d); }
 // 按 VkDevice 记录光栅化顺序附件访问是否真正可用（扩展已启用且对应颜色附件 feature 已显式开启），未找到的设备安全默认为 false
 struct RoDev { VkDevice d; bool ok; }; static RoDev ro_devs[32]; static Lock ro_l;
 static bool ro_feat_present(const void*p){
@@ -448,6 +448,7 @@ static bool ro_feat_enabled(const void*p){
 static bool ro_ext_enabled(u32 n,const char*const*names){ for(u32 i=0;i<n;i++)if(!strcmp(names[i],"VK_EXT_rasterization_order_attachment_access")||!strcmp(names[i],"VK_ARM_rasterization_order_attachment_access"))return true; return false; }
 static void ro_dev_set(VkDevice d,bool ok){ if(!d)return; ro_l.lock(); RoDev*s=nullptr; for(auto&e:ro_devs){ if(e.d==d){ s=&e; break; } if(!e.d&&!s)s=&e; } if(s){ s->ok=ok; s->d=d; } ro_l.unlock(); }
 static void ro_dev_del(VkDevice d){ if(!d)return; ro_l.lock(); for(auto&e:ro_devs)if(e.d==d)e={}; ro_l.unlock(); }
+static VkDevice ro_dev_any(){ VkDevice r=VK_NULL_HANDLE; ro_l.lock(); for(auto&e:ro_devs)if(e.d){ r=e.d; break; } ro_l.unlock(); return r; }
 static bool ro_dev_ok(VkDevice d){ if(!d)return false; bool ok=false; ro_l.lock(); for(auto&e:ro_devs)if(e.d==d){ ok=e.ok; break; } ro_l.unlock(); return ok; }
 API VkResult x_vkCreateDevice(VkPhysicalDevice p,const VkDeviceCreateInfo*c,const VkAllocationCallbacks*a,VkDevice*o){
   // 查询物理设备是否真正支持光栅化顺序颜色附件访问（鸿蒙 DDGR 常未在 pNext 显式传入该 feature，导致之前在骁龙 8E/红米 K90 上 ro_ok 恒为 false、矢量路径随机丢失）
@@ -532,7 +533,8 @@ API void x_vkDestroyDevice(VkDevice d,const VkAllocationCallbacks*a){
   mem_drop_dev(d);
   dma_bits_drop_dev(d);
   VkDevice exp=d;
-  if(__atomic_compare_exchange_n(&dev0,&exp,(VkDevice)VK_NULL_HANDLE,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED))
+  // 若销毁的是当前 dev0，从仍存活的设备中选一个补位，避免多设备进程内其余 D(...) 变 nullptr 触发 SIGSEGV
+  if(__atomic_compare_exchange_n(&dev0,&exp,ro_dev_any(),false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED))
     __atomic_add_fetch(&dev_gen,1,__ATOMIC_RELEASE);
   if(ddev)ddev(d,a);
 }
@@ -602,29 +604,30 @@ static bool spirv_uses_input_attachment(const VkShaderModuleCreateInfo*c){
   return false;
 }
 API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){
-  VkResult r=D(vkCreateShaderModule)(d,c,a,o);
+  VkResult r=D_ON(d,vkCreateShaderModule)(d,c,a,o);
   if(!r&&spirv_uses_input_attachment(c))fetch_add(*o);
   return r;
 }
-API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ fetch_del(m); D(vkDestroyShaderModule)(d,m,a); }
+API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ fetch_del(m); if(auto fn=D_ON(d,vkDestroyShaderModule))fn(d,m,a); }
 API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){
-  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  auto fn=D_ON(d,vkCreateGraphicsPipelines); if(!fn)return VK_ERROR_DEVICE_LOST;
+  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return fn(d,pc,n,ci,a,o);
   if(!ro_dev_ok(d)){
     static u32 warned;
     if(__atomic_add_fetch(&warned,1,__ATOMIC_RELAXED)<=3)LOG(5,"rasterization order attachment access unavailable on device (mali=%{public}d)",mali?1:0);
-    return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+    return fn(d,pc,n,ci,a,o);
   }
   VkGraphicsPipelineCreateInfo k_stk[16]; VkPipelineColorBlendStateCreateInfo b_stk[16];
   VkGraphicsPipelineCreateInfo*k=n<=16?k_stk:(VkGraphicsPipelineCreateInfo*)calloc(n,sizeof(*k));
   VkPipelineColorBlendStateCreateInfo*b=n<=16?b_stk:(VkPipelineColorBlendStateCreateInfo*)calloc(n,sizeof(*b));
-  if(!k||!b){ if(k!=k_stk)free(k); if(b!=b_stk)free(b); return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o); }
+  if(!k||!b){ if(k!=k_stk)free(k); if(b!=b_stk)free(b); return fn(d,pc,n,ci,a,o); }
   bool patched=false;
   for(u32 i=0;i<n;i++){
     k[i]=ci[i]; bool reads=false;
     for(u32 j=0;j<k[i].stageCount&&!reads;j++)if(k[i].pStages[j].stage==VK_SHADER_STAGE_FRAGMENT_BIT&&fetch_has(k[i].pStages[j].module))reads=true;
     if(reads&&k[i].pColorBlendState){ b[i]=*k[i].pColorBlendState; b[i].flags|=VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT; k[i].pColorBlendState=&b[i]; patched=true; }
   }
-  VkResult r=D(vkCreateGraphicsPipelines)(d,pc,n,patched?k:ci,a,o);
+  VkResult r=fn(d,pc,n,patched?k:ci,a,o);
   if(k!=k_stk)free(k); if(b!=b_stk)free(b);
   return r;
 }
@@ -657,7 +660,7 @@ API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){
     }
     __atomic_store_n(&rs,v,__ATOMIC_RELEASE);
   }
-  if(v)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g);
+  if(v)*g={0,0}; else if(auto fn=D_ON(d,vkGetRenderAreaGranularity))fn(d,p,g); else *g={0,0};
 }
 static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkDestroyDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkFreeMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
  E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCmdBindDescriptorSets),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkDestroySemaphore),E(vkImportSemaphoreFdKHR),E(vkQueueSubmit),E(vkQueueSubmit2),{"vkQueueSubmit2KHR",(PFN_vkVoidFunction)x_vkQueueSubmit2},E(vkQueueBindSparse),E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
