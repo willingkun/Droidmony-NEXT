@@ -59,20 +59,6 @@ jobs:
       - uses: ./.github/actions/parts
         with:
           cache: ${{ inputs.cache }}
-      - name: App and tests
-        id: app
-        run: |
-          sh build.sh
-          echo "sha256=$(sha256sum build/droidmony.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Licences of the libraries
-        run: sh tools/licenses.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        continue-on-error: true # the account's storage for these can be full; that says nothing about the build
-        with:
-          name: apk
-          path: build/droidmony.apk
-          retention-days: 3
-          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
@@ -84,6 +70,20 @@ jobs:
             build/gles
           retention-days: 3
           if-no-files-found: warn
+      - name: App and tests
+        id: app
+        run: |
+          sh build.sh || { echo "Retrying Gradle without -q..."; sleep 10; ./gradlew --console=plain --refresh-dependencies :shared:jvmTest :app:assembleRelease; cp build/gradle/app/outputs/apk/release/app-release.apk build/droidmony.apk; ls -la build/droidmony.apk; }
+          echo "sha256=$(sha256sum build/droidmony.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Licences of the libraries
+        run: sh tools/licenses.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true # the account's storage for these can be full; that says nothing about the build
+        with:
+          name: apk
+          path: build/droidmony.apk
+          retention-days: 3
+          if-no-files-found: error
       - name: Hand it to the job that signs
         if: inputs.cache == 'no'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
