@@ -10,7 +10,7 @@ Once:
 
 1. `sh tools/sysroot.sh` puts the headers for HarmonyOS' side into `build/sysroot`.
 2. `MESA=GIT_CHECKOUT sh drivers/mesa/mesa.sh` builds Turnip and OpenGL ES (`build/vulkan.tu.so`, `build/gles`). The commit is named in the script.
-3. `sh drivers/mali/mali.sh` fetches Mesa and the patches for Arm's kernel driver at the commits named in it, and builds PanVK (`build/vulkan.mali.so`). On Linux only; the packages it needs are in `.github/actions/parts/action.yml`. Set `DROIDMONY_NO_MALI=1` when running `build.sh` if you only want an Adreno build locally (then `tools/stage.sh` skips PanVK).
+3. `sh drivers/mali/mali.sh` and `sh drivers/mali/kirin.sh` fetch Mesa and the patches for Arm's kernel driver at fixed commits and build both PanVK drivers (`build/vulkan.mali.so` for CSF GPUs and `build/vulkan.mali.jm.so` for Job Manager GPUs such as Kirin 990 / Mali-G76 on HarmonyOS 4.2). On Linux only; the packages they need are in `.github/actions/parts/action.yml` (see [Kirin 990 notes](kirin990.md) for a Docker invocation on macOS). Set `DROIDMONY_NO_MALI=1` when running `build.sh` if you only want an Adreno build locally, and set `DROIDMONY_IGNORE_LOCAL_ENV=1` inside a container that should ignore a workstation's `local.env`.
 4. `sh chip/build.sh` fetches OpenHarmony's sources and builds the security chip (`build/chip`). The commits are in `chip/sources.txt`; `REF=master` takes the newest instead. No firmware is needed: the names of HarmonyOS' functions in `chip/names.txt` are enough for the linker.
 
 Then:

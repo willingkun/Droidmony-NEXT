@@ -1,3 +1,4 @@
+/system/etc/init/nearlink_service.cfg
 /system/etc/init/teecd.cfg
 /system/etc/init/tlogcat.cfg
 /system/etc/init/watchdog.cfg

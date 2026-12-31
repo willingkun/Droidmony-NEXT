@@ -47,5 +47,5 @@ extern "C" void rt_main(u64*sp){ int argc=(int)sp[0]; char**av=(char**)(sp+1); i
   if(!sc(160,(u64)uts))skip_dma_buf_names=pre(uts[2],"4.19.");
   arena_attach(); if(token&&arena_have())ids.token=token; if(first){ if(!arena_have())die("msh: start `msh -d ROOT` first"); A->init_pid=mypid(); } if(!inherited)sc(49,(u64)root);
   { const char*n=av[2]; for(const char*q=n;*q;q++)if(*q=='/')n=q+1; sc(N_prctl,15,(u64)n); }
-  lone_page(); if(!inherited&&(e=install_filter()))die("msh: seccomp: error %d",(u64)(i64)-e);
+  if(!inherited&&(e=install_filter()))die("msh: seccomp: error %d",(u64)(i64)-e);
   rt_jump((u64)v,in.entry?in.entry:m.entry); }

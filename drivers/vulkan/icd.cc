@@ -1,4 +1,4 @@
-// The front of the phone's Vulkan driver. All work is done by Mesa, which drives the phone's GPU directly, in the process that draws: Turnip (vulkan.tu.so) an Adreno, PanVK (vulkan.mali.so) a Mali.
+// The front of the phone's Vulkan driver. All work is done by Mesa, which drives the phone's GPU directly, in the process that draws: Turnip (vulkan.tu.so) an Adreno, PanVK (vulkan.mali.so for CSF, vulkan.mali.jm.so for Job Manager) a Mali.
 // This file adds what HarmonyOS expects beside it: VK_OHOS_native_buffer and VK_OHOS_external_memory, turned into Linux dma-bufs and sync files.
 #define VK_NO_PROTOTYPES
 #define VK_ENABLE_BETA_EXTENSIONS
@@ -33,17 +33,29 @@ static bool try_open_icd(const char*so,bool is_mali){
 }
 static void load_init(){
   const char*want=getenv("MSH_GPU_DRIVER");
-  bool force_mali=want&&!strcmp(want,"panvk"),force_tu=want&&!strcmp(want,"turnip");
-  int kg=force_mali?-1:open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC);
+  bool force_mali=want&&!strcmp(want,"panvk");
+  bool force_jm=want&&!strcmp(want,"panvk-jm");
+  bool force_tu=want&&!strcmp(want,"turnip");
+  int kg=(force_mali||force_jm)?-1:open("/dev/kgsl-3d0",O_RDWR|O_CLOEXEC);
   bool has_kgsl=kg>=0; if(kg>=0)close(kg);
-  bool has_mali=!force_tu&&kb_probe_csf();
+  int mali_mode=(force_tu||force_jm||force_mali)?0:kb_probe_mode();
   const char*tu_so="/vendor/lib64/passthrough/vulkan.tu.so";
   const char*mali_so="/vendor/lib64/passthrough/vulkan.mali.so";
+  const char*mali_jm_so="/vendor/lib64/passthrough/vulkan.mali.jm.so";
   if(force_tu){ loaded_ok=try_open_icd(tu_so,false); return; }
+  if(force_jm){ loaded_ok=try_open_icd(mali_jm_so,true)||try_open_icd(mali_so,true); return; }
   if(force_mali){ loaded_ok=try_open_icd(mali_so,true); return; }
-  if(has_kgsl){ loaded_ok=try_open_icd(tu_so,false)||(has_mali&&try_open_icd(mali_so,true)); return; }
-  if(has_mali){ loaded_ok=try_open_icd(mali_so,true); return; }
-  LOG(6,"no supported GPU device (/dev/kgsl-3d0 or CSF /dev/mali0)");
+  if(has_kgsl){
+    loaded_ok=try_open_icd(tu_so,false)||(mali_mode==1&&try_open_icd(mali_so,true))||(mali_mode==2&&(try_open_icd(mali_jm_so,true)||try_open_icd(mali_so,true)));
+    return;
+  }
+  if(mali_mode==2){
+    loaded_ok=try_open_icd(mali_jm_so,true);
+    if(!loaded_ok){ LOG(5,"JM PanVK missing or failed, falling back to CSF PanVK"); loaded_ok=try_open_icd(mali_so,true); }
+    return;
+  }
+  if(mali_mode==1){ loaded_ok=try_open_icd(mali_so,true); return; }
+  LOG(6,"no supported GPU device (/dev/kgsl-3d0 or CSF/JM /dev/mali0)");
   loaded_ok=false;
 }
 static bool load(){ pthread_once(&load_once,load_init); return loaded_ok; }
@@ -421,10 +433,33 @@ static bool fetch_has(VkShaderModule m){
   fetch_l.unlock();
   return found;
 }
-API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){ VkResult r=D(vkCreateShaderModule)(d,c,a,o); if(!r)for(size_t i=5;i+1<c->codeSize/4&&c->pCode[i]==0x20011;i+=2)if(c->pCode[i+1]==40){ fetch_add(*o); break; } return r; }
+// 按 SPIR-V 指令字长合法步进扫描整个前导声明段，避免非连续 OpCapability 或前导扩展指令截断漏标 InputAttachment(40)
+static bool spirv_uses_input_attachment(const VkShaderModuleCreateInfo*c){
+  if(!c||!c->pCode||c->codeSize<20)return false;
+  size_t words=c->codeSize/4;
+  for(size_t i=5;i<words;){
+    u32 w=c->pCode[i],len=w>>16,op=w&0xffffu;
+    if(!len||i+len>words)break;
+    if(op==17&&len>=2&&c->pCode[i+1]==40)return true; // OpCapability InputAttachment
+    // 仅在 SPIR-V 头部声明段（Capability/Extension/ExtInstImport/MemoryModel/EntryPoint/ExecutionMode/Source/Name/String）内继续步进
+    if(op!=17&&op!=10&&op!=11&&op!=14&&op!=15&&op!=16&&op!=3&&op!=4&&op!=5&&op!=6&&op!=7&&op!=8&&op!=331)break;
+    i+=len;
+  }
+  return false;
+}
+API VkResult x_vkCreateShaderModule(VkDevice d,const VkShaderModuleCreateInfo*c,const VkAllocationCallbacks*a,VkShaderModule*o){
+  VkResult r=D(vkCreateShaderModule)(d,c,a,o);
+  if(!r&&spirv_uses_input_attachment(c))fetch_add(*o);
+  return r;
+}
 API void x_vkDestroyShaderModule(VkDevice d,VkShaderModule m,const VkAllocationCallbacks*a){ fetch_del(m); D(vkDestroyShaderModule)(d,m,a); }
 API VkResult x_vkCreateGraphicsPipelines(VkDevice d,VkPipelineCache pc,u32 n,const VkGraphicsPipelineCreateInfo*ci,const VkAllocationCallbacks*a,VkPipeline*o){
-  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE)||!ro_dev_ok(d))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  if(!n||!__atomic_load_n(&nfetch,__ATOMIC_ACQUIRE))return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  if(!ro_dev_ok(d)){
+    static u32 warned;
+    if(__atomic_add_fetch(&warned,1,__ATOMIC_RELAXED)<=3)LOG(5,"rasterization order attachment access unavailable on device (mali=%{public}d)",mali?1:0);
+    return D(vkCreateGraphicsPipelines)(d,pc,n,ci,a,o);
+  }
   VkGraphicsPipelineCreateInfo k_stk[16]; VkPipelineColorBlendStateCreateInfo b_stk[16];
   VkGraphicsPipelineCreateInfo*k=n<=16?k_stk:(VkGraphicsPipelineCreateInfo*)calloc(n,sizeof(*k));
   VkPipelineColorBlendStateCreateInfo*b=n<=16?b_stk:(VkPipelineColorBlendStateCreateInfo*)calloc(n,sizeof(*b));
@@ -452,7 +487,24 @@ struct Ent { const char*n; PFN_vkVoidFunction f; };
 static VKAPI_ATTR PFN_vkVoidFunction x_vkGetInstanceProcAddr(VkInstance,const char*n); static VKAPI_ATTR PFN_vkVoidFunction x_vkGetDeviceProcAddr(VkDevice,const char*n);
 // 0 for the renderer, because with a tile size it leaves out everything between several changed places and counts on an addition of Huawei's to keep it.
 // When the clock and the text cursor changed together, the box around both lost its icons, texts and windows.
-API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){ static int rs=-1; int v=__atomic_load_n(&rs,__ATOMIC_ACQUIRE); if(v<0){ char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255); if(f>=0)close(f); b[n>0?n:0]=0; v=strstr(b,"render_service")!=nullptr?1:0; __atomic_store_n(&rs,v,__ATOMIC_RELEASE); } if(v)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g); }
+API void x_vkGetRenderAreaGranularity(VkDevice d,VkRenderPass p,VkExtent2D*g){
+  static int rs=-1;
+  int v=__atomic_load_n(&rs,__ATOMIC_ACQUIRE);
+  if(v<0){
+    const char*force=getenv("MSH_GRANULARITY_ZERO");
+    if(force&&force[0]=='1')v=1;
+    else {
+      char b[256]; int f=open("/proc/self/cmdline",O_RDONLY|O_CLOEXEC),n=f<0?0:(int)read(f,b,255);
+      if(f>=0)close(f);
+      // 替换 cmdline 中的 NUL 分隔符，避免截断导致后续参数或进程名漏匹配（来自上游 #184）
+      for(int i=0;i<n;i++)if(!b[i])b[i]=' ';
+      b[n>0?n:0]=0;
+      v=(strstr(b,"render_service")!=nullptr||strstr(b,"sceneboard")!=nullptr)?1:0;
+    }
+    __atomic_store_n(&rs,v,__ATOMIC_RELEASE);
+  }
+  if(v)*g={0,0}; else D(vkGetRenderAreaGranularity)(d,p,g);
+}
 static const Ent mine[]={E(vkGetInstanceProcAddr),E(vkGetRenderAreaGranularity),E(vkGetDeviceProcAddr),E(vkCreateInstance),E(vkCreateDevice),E(vkDestroyDevice),E(vkGetDeviceQueue),E(vkGetDeviceQueue2),E(vkEnumerateDeviceExtensionProperties),E(vkGetPhysicalDeviceImageFormatProperties2),{"vkGetPhysicalDeviceImageFormatProperties2KHR",(PFN_vkVoidFunction)x_vkGetPhysicalDeviceImageFormatProperties2},E(vkAllocateMemory),E(vkCreateImage),E(vkDestroyImage),E(vkBindImageMemory2),{"vkBindImageMemory2KHR",(PFN_vkVoidFunction)x_vkBindImageMemory2},E(vkCreateImageView),E(vkCreateSamplerYcbcrConversion),{"vkCreateSamplerYcbcrConversionKHR",(PFN_vkVoidFunction)x_vkCreateSamplerYcbcrConversion},
  E(vkQueryHpsEffectTypeHUAWEI),E(vkGetBlurImageSizeHUAWEI),E(vkCmdDrawImageEffectHUAWEI),E(vkCmdBeginRenderPass),E(vkCmdBeginRenderPass2),{"vkCmdBeginRenderPass2KHR",(PFN_vkVoidFunction)x_vkCmdBeginRenderPass2},E(vkBeginCommandBuffer),E(vkEndCommandBuffer),E(vkCmdPushConstants),E(vkCmdBindDescriptorSets),E(vkCreateRenderPass),E(vkCreateRenderPass2),{"vkCreateRenderPass2KHR",(PFN_vkVoidFunction)x_vkCreateRenderPass2},E(vkDestroyRenderPass),E(vkCmdBindPipeline),E(vkCmdSetViewport),E(vkCmdSetScissor),E(vkCreateShaderModule),E(vkDestroyShaderModule),E(vkCreateGraphicsPipelines),E(vkCmdBlitImage),E(vkCmdBlitImage2),{"vkCmdBlitImage2KHR",(PFN_vkVoidFunction)x_vkCmdBlitImage2},E(vkDestroySemaphore),E(vkImportSemaphoreFdKHR),E(vkQueueSubmit),E(vkQueueSubmit2),{"vkQueueSubmit2KHR",(PFN_vkVoidFunction)x_vkQueueSubmit2},E(vkQueueBindSparse),E(vkGetNativeBufferPropertiesOHOS),E(vkGetMemoryNativeBufferOHOS),E(vkGetSwapchainGrallocUsageOHOS),E(vkAcquireImageOHOS),E(vkQueueSignalReleaseImageOHOS),E(vkSetFrontWindowStatusHUAWEI)};
 static PFN_vkVoidFunction look(const char*n){

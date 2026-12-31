@@ -18,7 +18,7 @@
 
 Droidmony-NEXT (based on [NarYuki/Droidmony](https://github.com/NarYuki/Droidmony)) starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs run directly on the phone's CPU, and its runtime takes the kernel's place. Besides the HarmonyOS of the Pura 70 Pro+, it also runs the desktop one of the MateBook Pro.
 
-> **Work in progress.** Expect rough edges. Supports Qualcomm Snapdragon (Adreno) and Arm Mali / Immortalis CSF GPUs (such as MediaTek Dimensity 9000–9500). On a Xiaomi 15T Pro (Dimensity 9400+, Immortalis-G925) it starts, and the lock screen, home screen and settings are drawn right; for other phones, see [which Mali GPUs have been tried and may work, with pictures](docs/mali.md). Uses package name `com.harmory.kun` and installs side by side with upstream `moe.n4tsu.ash`.
+> **Work in progress.** Expect rough edges. Supports Qualcomm Snapdragon (Adreno) and Arm Mali / Immortalis GPUs — CSF (such as MediaTek Dimensity 9000–9500) and Job Manager (such as Kirin 990 / Mali-G76 and experimental Kirin 9000/9000E Mali-G78 via upstream PR #217). On a Xiaomi 15T Pro (Dimensity 9400+, Immortalis-G925) it starts, and on an Honor 30 Pro (Kirin 990 5G, Mali-G76 MP16) it reaches the home screen on HarmonyOS 4.2 (Linux 5.10). See [which Mali GPUs may work, and pictures](docs/mali.md). Uses package name `com.harmory.kun` and installs side by side with upstream `moe.n4tsu.ash`.
 
 ## What it can do
 

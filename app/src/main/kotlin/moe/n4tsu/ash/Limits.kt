@@ -46,24 +46,46 @@ object Limits {
     fun allFiles(): Boolean = Environment.isExternalStorageManager()
     fun openAllFiles(c: Context) = open(c, Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, me(c)), Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me(c)))
 
-    val samsung = Build.MANUFACTURER.equals("samsung", true); val xiaomi = Build.MANUFACTURER.equals("xiaomi", true)
-    /** Some makers keep a list of their own beside Android's. Samsung documents its action (2: apps that never sleep); Xiaomi's is the page for apps that may start by themselves. */
-    fun maker(c: Context): Intent? = when { samsung -> Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY").setPackage("com.samsung.android.lool").putExtra("activity_type", 2)
-        xiaomi -> Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter"); else -> null }?.takeIf { it.resolveActivity(c.packageManager) != null }
+    val samsung = Build.MANUFACTURER.equals("samsung", true)
+    val xiaomi = Build.MANUFACTURER.equals("xiaomi", true)
+    val oppo = Build.MANUFACTURER.let { it.equals("oppo", true) || it.equals("oneplus", true) || it.equals("realme", true) }
+    /** Some makers keep a list of their own beside Android's. Samsung documents its action (2: apps that never sleep); Xiaomi/ColorOS lead to autostart/battery settings. */
+    fun maker(c: Context): Intent? = when {
+        samsung -> Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY").setPackage("com.samsung.android.lool").putExtra("activity_type", 2)
+        xiaomi -> Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")
+        oppo -> listOf(
+            Intent().setClassName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            Intent().setClassName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me(c)),
+        ).firstOrNull { it.resolveActivity(c.packageManager) != null }
+        else -> null
+    }?.takeIf { it.resolveActivity(c.packageManager) != null }
     fun openMaker(c: Context) { maker(c)?.let { open(c, it, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me(c))) } }
 
-    /** 通过 libscreen.so 真实打开 /dev/kgsl-3d0 或 /dev/mali0 并执行 CSF 版本 ioctl 探测（拒绝旧 Job Manager Mali），与 drivers/vulkan/icd.cc 判定保持完全一致。 */
+    /** 华为 HarmonyOS 4.2 / EMUI 常将 SOC_MODEL 留空为 unknown，此时回退读取 HARDWARE / BOARD（如 kirin990、kirin9000、kirin8000）。 */
+    val chip: String = listOf(Build.SOC_MANUFACTURER.replace("QTI", "Qualcomm"), Build.SOC_MODEL)
+        .filter { it.isNotBlank() && it != Build.UNKNOWN }
+        .joinToString(" ")
+        .ifEmpty { listOf(Build.HARDWARE, Build.BOARD).firstOrNull { it.isNotBlank() && it != Build.UNKNOWN } ?: "" }
+
+    /** 通过 libscreen.so 真实打开 /dev/kgsl-3d0 或 /dev/mali0 探测架构（bit0=Adreno, bit1=Mali CSF, bit2=Mali JM uAPI v11），与 drivers/vulkan/icd.cc 对齐。 */
     @JvmStatic private external fun probeGpu(): Int
     private val gpuFlags: Int by lazy {
         try {
             System.loadLibrary("screen")
             probeGpu()
         } catch (_: UnsatisfiedLinkError) {
-            if (java.io.File("/dev/kgsl-3d0").exists()) 1 else 0
+            when {
+                java.io.File("/dev/kgsl-3d0").exists() -> 1
+                java.io.File("/dev/mali0").exists() -> 2
+                else -> 0
+            }
         }
     }
     val adreno: Boolean get() = (gpuFlags and 1) != 0
-    val mali: Boolean get() = (gpuFlags and 2) != 0
+    val maliCsf: Boolean get() = (gpuFlags and 2) != 0
+    val maliJm: Boolean get() = (gpuFlags and 4) != 0
+    val mali: Boolean get() = maliCsf || maliJm
     val gpu: Boolean get() = adreno || mali
     val kernel: String = android.system.Os.uname().release
     /** Linux 4.19: the runtime puts programs at fixed places with MAP_FIXED_NOREPLACE (4.17), and learns of a dead process by pidfd_open, which Qualcomm's 4.19 has. */

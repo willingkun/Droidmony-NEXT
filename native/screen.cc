@@ -61,8 +61,8 @@ static int get(int s,DMsg&m,int*fds,int cap){ iovec v={&m,sizeof m}; alignas(8) 
 // ---- the screen ----
 static SC*root,*sc[D_MAXL]; static Win*cur_win; static u64 onsc[D_MAXL]; static bool shown[D_MAXL]; static Lk sl; static int W,H,HZ=120,DPI=400; static int comp=-1; static u64 last_done,frames,pulse; /* pulse: when the last picture came and which it was, in one number (Rate.kt) */ static bool visible; static Lk cl;
 static int off;
-// 性能档位（0=均衡, 1=性能, 2=省电）、刷新率上限（0=自动）与实时热节流等级（0=正常, 1=偏热, 2=过热）
-static int perf_mode=0,cap_hz=0,thermal_lvl=0;
+// 性能档位（0=均衡, 1=性能, 2=省电）、刷新率上限（0=自动）、热节流等级（0=正常, 1=偏热, 2=过热）与稳帧防闪开关（0=默认LTPO, 1=禁止静止归零）
+static int perf_mode=0,cap_hz=0,thermal_lvl=0,steady_mode=0;
 // 按需 VSync 与 LTPO 静态降刷状态：无动画时停止 120 Hz Choreographer 空转并释放高刷投票
 static u32 vsync_wanted=1,vsync_tail=0,ltpo_active=0;
 static u64 last_show_ns=0;
@@ -136,12 +136,16 @@ static void adpf_sync_threads_locked(long target){
     adpf.session=adpf.create_s(adpf.mgr,list,(size_t)n,target);
     if(adpf.session){ adpf.target_ns=target; LOG("ADPF hint session active (%d threads, target %ld us)",n,target/1000); }
     else if(n>1&&adpf.serve_tid>0){
-      // 若个别机型限制跨子进程 tid，则自动回退到本进程 serve_tid 保证仍可提频
+      // 若个别机型（如部分 ColorOS 版本）限制跨子进程 tid，则自动回退到本进程 serve_tid 并记录告警
       adpf.session=adpf.create_s(adpf.mgr,&adpf.serve_tid,1,target);
-      if(adpf.session){ adpf.target_ns=target; LOG("ADPF hint session active (host thread, target %ld us)",target/1000); }
+      if(adpf.session){ adpf.target_ns=target; LOG("ADPF cross-process tids rejected (%d); fallback to host thread (target %ld us)",n,target/1000); }
     }
   } else if(adpf.set_threads){
-    if(adpf.set_threads(adpf.session,list,(size_t)n)!=0&&adpf.serve_tid>0)adpf.set_threads(adpf.session,&adpf.serve_tid,1);
+    if(adpf.set_threads(adpf.session,list,(size_t)n)!=0&&adpf.serve_tid>0){
+      static bool warned_fb;
+      if(!warned_fb){ warned_fb=true; LOG("ADPF setThreads rejected cross-process tids; keeping host thread"); }
+      adpf.set_threads(adpf.session,&adpf.serve_tid,1);
+    }
   }
 }
 static void adpf_report(u64 work_ns,u64 period_ns){
@@ -305,6 +309,7 @@ static void show(DMsg&m,int*fds,int nf){
   }
   if(pace&&pace*2<=HZ){ static u64 before; timespec x; clock_gettime(1,&x); u64 at=(u64)x.s*1000000000+(u64)x.n,next=before+1000000000/(u32)pace; if(next>at&&next-at<100000000){ usleep((u32)((next-at)/1000)); at=next; } before=at; } // small, in the app's pages: HarmonyOS waits with the next picture until this one was taken
   __atomic_store_n(&last_show_ns,start_ns,__ATOMIC_RELEASE);
+  // 若 poll 1000ms 超时仍有未完成 acquire fence，将其原样传给 SurfaceFlinger 同步等待，绝不当作已完成(-1)提前送显造成闪屏
   sl.lock(); if(m.n>D_MAXL)m.n=D_MAXL; if(!frames++)LOG("first picture: %u layers",m.n); { timespec x; clock_gettime(1,&x); __atomic_store_n(&pulse,((u64)x.s*1000000+(u64)x.n/1000)<<20|(frames&0xfffff),__ATOMIC_RELAXED); } now_n=m.n; memcpy(now_l,m.l,m.n*sizeof(DLayer)); if(!visible||!root){ sl.unlock(); for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]); tell(D_DONE,m.seq); return; }
   bool need_rate=!__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE);
   float want_hz=(float)eff_hz();
@@ -320,7 +325,7 @@ static void show(DMsg&m,int*fds,int nf){
   sl.unlock();
   if(need_rate)beat_wake();
   for(int i=0;i<nf;i++)if(fds[i]>=0)close(fds[i]);
-  // 精准计算连续动画帧真实工作耗时：仅在 60ms 内连续出帧上报，达标帧按节能占比回传防止 PowerHAL 误拉满大核发热，掉帧/重负载帧即时如实提频
+  // 连续动画帧真实工作耗时上报：取消过度压低上报(原 0.78*period)，避免 ColorOS 等激进调度 ROM 误判轻载锁小核导致卡顿
   if(!pace||pace>=60){
     timespec t1; clock_gettime(1,&t1); u64 done_ns=(u64)t1.s*1000000000+(u64)t1.n;
     u64 period=__atomic_load_n(&beat_len,__ATOMIC_RELAXED);
@@ -333,7 +338,7 @@ static void show(DMsg&m,int*fds,int nf){
       u64 phase_ns=(done_ns>vs&&done_ns-vs<period*3/2)?(done_ns-vs):wait_ns;
       u64 raw_work=wait_ns>phase_ns?wait_ns:phase_ns;
       if(gap_ns<=period+1500000&&wait_ns<period*6/10){
-        u64 calm=period*78/100;
+        u64 calm=period*92/100;
         if(raw_work>calm)raw_work=calm;
       }
       u64 cap_work=period*17/10;
@@ -360,9 +365,13 @@ static void refit(){ Tx*t=ASurfaceTransaction_create(); ASurfaceTransaction_setC
 static bool unseen; // while HarmonyOS starts it is told to draw, slowly, though no surface is there: without the beat its start stands still at the first picture
 static void*beat_looper; static u32 beat_armed;
 static void beat_wake(){ void*lp=__atomic_load_n(&beat_looper,__ATOMIC_ACQUIRE); if(lp)ALooper_wake(lp); }
+static bool cached();
+static bool allow_ltpo_relax(){
+  // 性能模式、显式稳帧模式或非 Mali（部分高通 LTPO 面板频繁 0↔120Hz 切档闪屏）禁用静止期归零
+  return __atomic_load_n(&perf_mode,__ATOMIC_RELAXED)!=1 && __atomic_load_n(&steady_mode,__ATOMIC_RELAXED)==0 && cached();
+}
 static void ltpo_relax(){
-  // 性能模式不主动释放高刷投票，避免部分 ROM 频繁切换刷新率造成掉帧或抖动
-  if(__atomic_load_n(&perf_mode,__ATOMIC_RELAXED)==1)return;
+  if(!allow_ltpo_relax())return;
   sl.lock();
   if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)){
     Tx*t=ASurfaceTransaction_create();
@@ -419,12 +428,12 @@ static void*beats(void*){
       AChoreographer_postFrameCallback64(c,beat,c);
     }
     int wait_ms=-1;
-    // 均衡/省电模式将静止释放高刷的等待时间放宽到 1500 ms，避免频繁 LTPO 切档引起闪屏或卡顿
-    if(!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)&&vis&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)&&__atomic_load_n(&perf_mode,__ATOMIC_RELAXED)!=1){
+    // 静止释放高刷等待放宽至 3000 ms，避免频繁 LTPO 切档引起闪屏或掉帧锁 60 Hz
+    if(!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)&&vis&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)&&allow_ltpo_relax()){
       timespec x; clock_gettime(1,&x); u64 now_ns=(u64)x.s*1000000000+(u64)x.n;
       u64 last=__atomic_load_n(&last_show_ns,__ATOMIC_ACQUIRE);
-      if(now_ns>=last+1500000000ull)ltpo_relax();
-      else wait_ms=(int)((last+1500000000ull-now_ns)/1000000ull)+10;
+      if(now_ns>=last+3000000000ull)ltpo_relax();
+      else wait_ms=(int)((last+3000000000ull-now_ns)/1000000ull)+10;
     }
     ALooper_pollOnce(wait_ms,nullptr,nullptr,nullptr);
   }
@@ -565,20 +574,22 @@ J int Java_moe_n4tsu_ash_Main_vibNext(void**env,void*,void*out,int cap){ VibMsg 
 J long Java_moe_n4tsu_ash_Main_hold(void*,void*,unsigned char asleep){ return (long)(asleep?__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL):hold()); }
 J void Java_moe_n4tsu_ash_Main_shot(void**env,void*,long held,void*to,int w,int h){ Held*q=(Held*)held; size_t n=(size_t)w*(size_t)h*4; u32*o=(u32*)operator new(n); for(size_t i=0;i<n/4;i++)o[i]=0xff000000; paint(q,o,w,h); let_go(q); ((void(*)(void*,void*,int,int,const int*))((void**)*env)[211])(env,to,0,w*h,(const int*)o); operator delete(o); } // 211: SetIntArrayRegion
 J void Java_moe_n4tsu_ash_Main_unseen(void*,void*,bool on){ __atomic_store_n(&unseen,on,__ATOMIC_RELEASE); if(on)beat_wake(); }
-J void Java_moe_n4tsu_ash_Main_tune(void*,void*,int mode,int cap,int therm){
+J void Java_moe_n4tsu_ash_Main_tune(void*,void*,int mode,int cap,int therm,int steady){
   if(mode<0||mode>2)mode=0;
   if(cap<0||cap>240)cap=0;
   if(therm<0||therm>2)therm=0;
   __atomic_store_n(&perf_mode,mode,__ATOMIC_RELAXED);
   __atomic_store_n(&cap_hz,cap,__ATOMIC_RELAXED);
   __atomic_store_n(&thermal_lvl,therm,__ATOMIC_RELAXED);
+  __atomic_store_n(&steady_mode,steady?1:0,__ATOMIC_RELAXED);
   if(mode==2){ adpf.l.lock(); adpf_close_locked(); adpf.l.unlock(); }
   sl.lock();
-  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)){
+  if(visible&&root&&(__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)||steady)){
     float hz=(float)eff_hz();
     Tx*t=ASurfaceTransaction_create();
     for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],hz,true);
     ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
+    if(steady)__atomic_store_n(&ltpo_active,1,__ATOMIC_RELEASE);
   }
   sl.unlock();
 }
@@ -606,7 +617,7 @@ J void Java_moe_n4tsu_ash_Main_hintThreads(void**env,void*,void*arr){
 J long Java_moe_n4tsu_ash_Main_frames(void*,void*){ return (long)frames; }
 J long Java_moe_n4tsu_ash_Main_pulse(void*,void*){ return (long)__atomic_load_n(&pulse,__ATOMIC_RELAXED); }
 // 统一原生 GPU 能力探测（与 drivers/vulkan/icd.cc 及 drivers/kbase.h 对齐）：
-// bit 0 = Adreno (/dev/kgsl-3d0 可打开)，bit 1 = Mali CSF (/dev/mali0 可打开且通过 KBASE_IOCTL_VERSION_CHECK_CSF，拒绝旧 Job Manager Mali)
+// bit 0 = Adreno (/dev/kgsl-3d0), bit 1 = Mali CSF (ioctl 52), bit 2 = Mali JM uAPI v11 (ioctl 0 major==11，麒麟 990 / 9000 / 9000E)
 J int Java_moe_n4tsu_ash_Limits_probeGpu(void*,void*){
   int flags=0;
   int kg=open("/dev/kgsl-3d0",2|02000000);
@@ -614,8 +625,13 @@ J int Java_moe_n4tsu_ash_Limits_probeGpu(void*,void*){
   int ml=open("/dev/mali0",2|02000000);
   if(ml>=0){
     struct { unsigned short major,minor; } v={0,0};
-    // _IOWR(0x80, 52, 4) = 0xC0048034
+    // _IOWR(0x80, 52, 4) = 0xC0048034 (CSF)
     if(!ioctl(ml,(int)0xC0048034U,&v))flags|=2;
+    else {
+      v={0,0};
+      // _IOWR(0x80, 0, 4) = 0xC0048000 (JM uAPI v11)
+      if(!ioctl(ml,(int)0xC0048000U,&v)&&v.major==11)flags|=4;
+    }
     close(ml);
   }
   return flags;

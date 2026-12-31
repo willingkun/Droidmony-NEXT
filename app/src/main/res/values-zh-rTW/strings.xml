@@ -21,7 +21,7 @@
     <string name="needs_4_19_or_newer">%1$s（需要：4.19 或更新版本）</string>
     <string name="free_space">可用空間</string>
     <string name="needs">%1$s（需要：至少 %2$s）</string>
-    <string name="only_adreno_and_mali_are_supported">只有 Adreno（Snapdragon）以及 Mali-G310、G610、G710 及更新的 Mali、Immortalis GPU 才能顯示 HarmonyOS 的畫面。</string>
+    <string name="only_adreno_and_mali_are_supported">只有 Adreno（Snapdragon）、Mali-G76（麒麟 990）以及 Mali-G310、G610、G710 及更新的 Mali、Immortalis GPU 才能顯示 HarmonyOS 的畫面。</string>
     <string name="linux_4_19_or_newer">需要 4.19 或更新版本的核心。</string>
     <string name="creating_a_container_takes_make">建立容器需要 %1$s 可用空間。請先釋放空間。</string>
     <string name="lift_the_battery_limit">解除電池限制</string>
@@ -623,9 +623,6 @@
     <string name="area_start">啟動與服務</string>
     <string name="area_recovery">復原模式</string>
     <string name="keep_signature_notice">開啟「保留原本的簽章」時，套件會保留原始簽章身分；未簽章或不受信任的套件可能安裝失敗，而不會自動重新簽章。</string>
-    <string name="log_harmonyos" translatable="false">HarmonyOS</string>
-    <string name="log_init" translatable="false">init</string>
-    <string name="log_droidmony" translatable="false">Droidmony</string>
     <string name="update_droidmony">Droidmony 更新</string>
     <string name="check_for_updates">檢查更新</string>
     <string name="asking_github">正在查詢 GitHub</string>
@@ -782,4 +779,9 @@
     <string name="bt_off">已關閉</string>
     <string name="bt_audio_route">藍牙音訊路由</string>
     <string name="bt_grant_permission">授權藍牙權限</string>
+    <string name="oppos_own_setting">OPPO / ColorOS 背景與自啟動設定</string>
+    <string name="ltpo_steady_title">高更新率穩幀</string>
+    <string name="ltpo_steady_note">靜止時不歸零更新率投票，減少部分面板閃屏或鎖 60 Hz 卡頓</string>
+    <string name="mali_tiler_compat_title">Mali 相容模式</string>
+    <string name="mali_tiler_compat_note">下次啟動注入 PANVK_KBASE_TILER_IR=0，供排查卡頓或逾時</string>
 </resources>

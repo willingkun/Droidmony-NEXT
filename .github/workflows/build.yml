@@ -2,7 +2,7 @@
 name: Build
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
     paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**"]
   pull_request: # always, because main waits for these checks; where only texts have changed the app is left out
   workflow_dispatch:
@@ -73,6 +73,17 @@ jobs:
           path: build/droidmony.apk
           retention-days: 3
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: drivers
+          path: |
+            build/vulkan.tu.so
+            build/vulkan.mali.so
+            build/vulkan.mali.jm.so
+            build/gles
+          retention-days: 3
+          if-no-files-found: warn
       - name: Hand it to the job that signs
         if: inputs.cache == 'no'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -88,5 +99,6 @@ jobs:
             build/gradle/shared/reports
             build/mesa/*.log
             build/mali/*.log
+            build/mali-kirin/*.log
           retention-days: 7
           if-no-files-found: ignore

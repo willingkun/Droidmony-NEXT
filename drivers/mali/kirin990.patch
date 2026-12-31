@@ -1,0 +1,666 @@
+diff --git a/meson.build b/meson.build
+index 8170fd6..35891da 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1925,7 +1925,7 @@ if dep_zstd.found()
+   pre_args += '-DHAVE_ZSTD'
+ endif
+ 
+-with_compression = dep_zlib.found() or dep_zstd.found()
++with_compression = dep_zlib.found() or dep_zstd.found() or cc.get_define('MSH_OHOS') != ''
+ if with_compression
+   pre_args += '-DHAVE_COMPRESSION'
+ elif with_shader_cache
+diff --git a/src/compiler/spirv/spirv_to_nir.c b/src/compiler/spirv/spirv_to_nir.c
+index e4525a9..42d0225 100644
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -7,6 +7,7 @@
+ 
+ #include "glsl_types.h"
+ #include "vtn_private.h"
++#include "util/log.h"
+ #include "nir/nir_control_flow.h"
+ #include "nir/nir_deref.h"
+ #include "spirv_info.h"
+@@ -1599,7 +1600,9 @@ array_stride_decoration_cb(struct vtn_builder *b,
+           *    an ArrayStride decoration.
+           */
+       } else {
+-         vtn_fail_if(dec->operands[0] == 0, "ArrayStride must be non-zero");
++         /* msh: HarmonyOS' shaders write "ArrayStride 0" on types that are not
++          * laid out in memory by it. Treat it like a missing decoration.
++          */
+          type->stride = dec->operands[0];
+       }
+    } else if (dec->decoration == SpvDecorationArrayStrideIdEXT) {
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 93187ac..c53f68b 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2058,23 +2058,44 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
+        pan_arch(raw_id & 0xffffffffu) < 9)
+       atom_stride = kbase_check_bifrost_atom_stride(fd, &atom_seq_nr);
+ 
+-   /* Bifrost kernels that accepted the 72-byte probe: MediaTek's kbase
+-    * also takes stride 64 (base_jd_atom_v2 + frame_nr), but Huawei's
+-    * kbase on kernel 5.10 (HarmonyOS 4.2 / EMUI 12, uAPI 11.38) refuses
+-    * every stride-64 submit with EINVAL and only takes the full 72-byte
++   /* Huawei HarmonyOS 4.2 / Kirin 990 Mali-G76 (0x7211xxxx): kbase accepts the
++    * 72-byte layout probe with DONE + matching udata (selecting stride 64),
++    * yet rejects real GPU jobs with EINVAL unless submitted as full 72-byte
++    * atoms (seq_nr + base_jd_atom). Match all G76 steppings (0x7211xxxx),
++    * with PANVK_H42_ATOM72=0 to restore the unmodified probe selection. */
++   const char *h42_opt = getenv("PANVK_H42_ATOM72");
++   if (!is_csf && atom_stride == 64 && !atom_seq_nr && raw_id &&
++       (raw_id & 0xffff0000u) == 0x72110000u) {
++      if (!h42_opt || h42_opt[0] != '0') {
++         atom_stride = 72;
++         atom_seq_nr = true;
++         mesa_logi("kbase: H42 Mali-G76 (0x%x) accepted 72-byte probe; using "
++                   "full 72-byte job atoms (seq_nr+atom), "
++                   "PANVK_H42_ATOM72=0 to disable",
++                   (unsigned)(raw_id & 0xffffffffu));
++      } else {
++         mesa_logi("kbase: H42 full 72-byte atom override disabled via "
++                   "PANVK_H42_ATOM72=0");
++      }
++   }
++
++   /* JM kernels (Bifrost and Valhall JM, arch <= 9) that accepted the 72-byte
++    * probe: MediaTek's kbase also takes stride 64 (base_jd_atom_v2 + frame_nr),
++    * but Huawei's kbase on kernel 5.10 (HarmonyOS 4.2 / EMUI 12, uAPI 11.38)
++    * refuses every stride-64 submit with EINVAL and only takes the full 72-byte
+     * atom (seq_nr + base_jd_atom_v2 + frame_nr): black screen with sound.
+     * Check 64 with one dependency-only atom and use 72 if it is refused.
+     * Found by dissidius (soulexit/panvk-kirin990#8, #9). */
+-   if (!is_csf && atom_stride == 64 && !atom_seq_nr && raw_id &&
+-       pan_arch(raw_id & 0xffffffffu) < 9 &&
++   if ((!h42_opt || h42_opt[0] != '0') && !is_csf && atom_stride == 64 && !atom_seq_nr && raw_id &&
++       pan_arch(raw_id & 0xffffffffu) <= 9 &&
+        !kbase_try_atom_stride(fd, 64, false)) {
+       if (kbase_try_atom_stride(fd, 72, true)) {
+          atom_stride = 72;
+          atom_seq_nr = true;
+-         mesa_logi("kbase: Bifrost JM atom stride 64 refused, stride 72 "
++         mesa_logi("kbase: JM atom stride 64 refused, stride 72 "
+                    "(seq_nr + base_jd_atom_v2 + frame_nr)");
+       } else {
+-         mesa_logw("kbase: Bifrost JM atom strides 64 and 72 refused, "
++         mesa_logw("kbase: JM atom strides 64 and 72 refused, "
+                    "keeping 64");
+       }
+    }
+@@ -2563,6 +2584,8 @@ kbase_kmod_diag_sample_imports(const char *why)
+    simple_mtx_unlock(&kbase_diag_lock);
+ }
+ 
++__thread bool kbase_kmod_import_for_displayf;
++
+ static struct pan_kmod_bo *
+ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+                          struct pan_kmod_vm *exclusive_vm, int fd,
+@@ -2593,6 +2616,13 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+    if (kmod_flags & PAN_KMOD_BO_FLAG_WB_MMAP)
+       import_flags |= BASE_MEM_CACHED_CPU;
+ 
++   /* msh: with COHERENT_SYSTEM the GPU's writes go through caches shared with
++    * the CPU, and cleaning the GPU's L2 at the end of a submit does not bring
++    * them to memory. The display controller reads memory only: pieces of 64
++    * bytes of the picture before were seen (Dimensity 9400+, ACE-Lite). */
++   if (external_import && kbase_kmod_import_for_displayf)
++      import_flags &= ~(uint64_t)BASE_MEM_COHERENT_SYSTEM;
++
+    /* Bring-up escape hatch: PANVK_KBASE_IMPORT_CLEAR/SET adjust the
+     * MEM_IMPORT flag word (hex masks) to probe DDK-specific import
+     * behavior without rebuilding. */
+@@ -3888,6 +3918,8 @@ struct kbase_ioctl_stream_create_jm {
+ };
+ #define KBASE_IOCTL_STREAM_CREATE_JM \
+    _IOW(KBASE_IOCTL_TYPE, 18, struct kbase_ioctl_stream_create_jm)
++#define KBASE_IOCTL_STREAM_CREATE_JM_24 \
++   _IOW(KBASE_IOCTL_TYPE, 24, struct kbase_ioctl_stream_create_jm)
+ 
+ /* jm-v7 120: present without a CPU wait. JM has no CQS, so the WSI's
+  * release fence used to be exported by waiting for the frame on the CPU:
+@@ -3916,7 +3948,9 @@ kbase_kmod_jm_export_fence(struct pan_kmod_dev *dev, uint64_t dep0,
+ 
+    if (p_atomic_read(&stream_fd) == -2) {
+       struct kbase_ioctl_stream_create_jm sc = { .name = "panvk" };
+-      int fd = ioctl(dev->fd, KBASE_IOCTL_STREAM_CREATE_JM, &sc);
++      int fd = ioctl(dev->fd, KBASE_IOCTL_STREAM_CREATE_JM_24, &sc);
++      if (fd < 0)
++         fd = ioctl(dev->fd, KBASE_IOCTL_STREAM_CREATE_JM, &sc);
+       if (fd < 0)
+          fd = -1;
+       if (p_atomic_cmpxchg(&stream_fd, -2, fd) != -2 && fd >= 0)
+@@ -3976,6 +4010,12 @@ kbase_kmod_jm_export_fence(struct pan_kmod_dev *dev, uint64_t dep0,
+       errno = ENOTSUP;
+       return -1;
+    }
++   static bool logged;
++   if (!logged) {
++      logged = true;
++      mesa_logi("kbase: JM fence export active (stream_fd=%d)",
++                p_atomic_read(&stream_fd));
++   }
+    return fd;
+ }
+ 
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 60bb6db..a6c50da 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -74,6 +74,11 @@ bool kbase_kmod_bo_set_committed_bytes(struct pan_kmod_bo *bo, uint64_t bytes);
+ unsigned kbase_kmod_atoms_in_flight(struct pan_kmod_dev *dev);
+ void kbase_kmod_atom_release(struct pan_kmod_dev *dev, uint64_t atom_num);
+ void kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev);
++/* msh: set around pan_kmod_bo_import() by the thread that imports a buffer
++ * the display reads. Such a buffer must not share caches with the CPU, see
++ * kbase_kmod_import_dmabuf(). */
++extern __thread bool kbase_kmod_import_for_displayf;
++
+ struct pan_kmod_bo *kbase_kmod_bo_import_host(struct pan_kmod_dev *dev,
+                                             void *host_ptr, uint64_t size);
+ 
+diff --git a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
+index ba0a772..7c9f68e 100644
+--- a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
++++ b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
+@@ -422,7 +422,7 @@ cpu_desc_copy(const struct panvk_shader_desc_info *desc_info,
+               const uint32_t limits[PANVK_BIFROST_DESC_TABLE_COUNT],
+               uint32_t attrib_buf_idx_offset)
+ {
+-   if (!panvk_desc_copy_cpu_on() || desc_info->direct_mask)
++   if (!panvk_desc_copy_cpu_on())
+       return false;
+ 
+    const uint32_t *map = panvk_priv_mem_host_addr(desc_info->others.map);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 241fe04..3bfcb2c 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -585,8 +585,6 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+          };
+          tagged_fbd_ptr |= GENX(pan_emit_fb_desc)(&fbd_info, &fb_descs);
+ 
+-         /* fontatlas8: no FBD hex dump */
+-
+          result = panvk_cmd_prepare_fragment_job(cmdbuf, tagged_fbd_ptr);
+          if (result != VK_SUCCESS)
+             break;
+@@ -821,8 +819,7 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+    /* jm-v7 106: with per-half indirect varying buffers, every batch takes
+     * its own allocator, in the buffer of its heap half. */
+ #if PAN_ARCH < 9
+-   if (to_panvk_device(cmdbuf->vk.base.device)->indirect_varying_buffer2)
+-      cmdbuf->state.gfx.vs.indirect_varying_bufs_infos = 0;
++   cmdbuf->state.gfx.vs.indirect_varying_bufs_infos = 0;
+ #endif
+    assert(cmdbuf->cur_batch);
+    return cmdbuf->cur_batch;
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index 33d9624..05a3413 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -104,7 +104,18 @@ panvk_AllocateMemory(VkDevice _device,
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+ 
++#ifdef HAVE_PAN_KMOD_KBASE
++      /* msh: drivers/vulkan/icd.cc marks buffers that go to the screen */
++      for (const VkBaseInStructure *ext = pAllocateInfo->pNext; ext;
++           ext = ext->pNext) {
++         if ((uint32_t)ext->sType == 1000999001u)
++            kbase_kmod_import_for_displayf = true;
++      }
++#endif
+       mem->bo = pan_kmod_bo_import(device->kmod.dev, fd_info->fd);
++#ifdef HAVE_PAN_KMOD_KBASE
++      kbase_kmod_import_for_displayf = false;
++#endif
+       if (!mem->bo) {
+          result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
+          goto err_destroy_mem;
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index afae9b2..2f6f46c 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1240,6 +1240,19 @@ enum {
+    STANDARD_SPARSE_BLOCK_SIZE_B = 65536,
+ };
+ 
++static inline VkSampleCountFlagBits
++panvk_sanitize_samples(const struct panvk_physical_device *phys_dev,
++                       VkSampleCountFlagBits samples)
++{
++   /* Mali Bifrost / pre-v12 Valhall have no 2x MSAA hardware support.
++    * Some OHOS engines (e.g. Flutter Impeller) request 2x MSAA without
++    * checking framebufferColorSampleCounts; promote 2x to native 4x MSAA. */
++   if (samples == VK_SAMPLE_COUNT_2_BIT &&
++       pan_arch(phys_dev->kmod.dev->props.gpu_id) < 12)
++      return VK_SAMPLE_COUNT_4_BIT;
++   return samples;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+                   const VkAllocationCallbacks *pAllocator, VkImage *pImage)
+@@ -1249,6 +1262,14 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+       to_panvk_physical_device(dev->vk.physical);
+    VkResult result;
+ 
++   VkImageCreateInfo promoted_ci;
++   if (pCreateInfo->samples == VK_SAMPLE_COUNT_2_BIT &&
++       pan_arch(phys_dev->kmod.dev->props.gpu_id) < 12) {
++      promoted_ci = *pCreateInfo;
++      promoted_ci.samples = VK_SAMPLE_COUNT_4_BIT;
++      pCreateInfo = &promoted_ci;
++   }
++
+    if (panvk_android_is_gralloc_image(pCreateInfo)) {
+       return panvk_android_create_gralloc_image(device, pCreateInfo, pAllocator,
+                                                 pImage);
+@@ -1499,10 +1520,14 @@ panvk_GetDeviceImageSubresourceLayoutKHR(
+    VkSubresourceLayout2KHR *pLayout)
+ {
+    VK_FROM_HANDLE(panvk_device, dev, device);
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(dev->vk.physical);
+    struct panvk_image image = {0};
++   VkImageCreateInfo ci = *pInfo->pCreateInfo;
++   ci.samples = panvk_sanitize_samples(phys_dev, ci.samples);
+ 
+-   vk_image_init(&dev->vk, &image.vk, pInfo->pCreateInfo);
+-   panvk_image_init(&image, pInfo->pCreateInfo);
++   vk_image_init(&dev->vk, &image.vk, &ci);
++   panvk_image_init(&image, &ci);
+    get_image_subresource_layout(&image, pInfo->pSubresource, pLayout);
+    vk_image_finish(&image.vk);
+ }
+@@ -1616,8 +1641,11 @@ panvk_GetDeviceImageMemoryRequirements(VkDevice device,
+    VK_FROM_HANDLE(panvk_device, dev, device);
+ 
+    /* Make a copy so we can turn off the ms2ss flag. */
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(dev->vk.physical);
+    VkDeviceImageMemoryRequirements info = *pInfo;
+    VkImageCreateInfo create_info = *(pInfo->pCreateInfo);
++   create_info.samples = panvk_sanitize_samples(phys_dev, create_info.samples);
+    VkImageCreateFlags2CreateInfoKHR flags2_info;
+    drop_ms2ss_flag(&create_info, &flags2_info);
+    info.pCreateInfo = &create_info;
+@@ -1766,10 +1794,14 @@ panvk_GetDeviceImageSparseMemoryRequirements(VkDevice device,
+                                              VkSparseImageMemoryRequirements2 *pSparseMemoryRequirements)
+ {
+    VK_FROM_HANDLE(panvk_device, dev, device);
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(dev->vk.physical);
+ 
+    struct panvk_image image = {0};
+-   vk_image_init(&dev->vk, &image.vk, pInfo->pCreateInfo);
+-   panvk_image_init(&image, pInfo->pCreateInfo);
++   VkImageCreateInfo ci = *pInfo->pCreateInfo;
++   ci.samples = panvk_sanitize_samples(phys_dev, ci.samples);
++   vk_image_init(&dev->vk, &image.vk, &ci);
++   panvk_image_init(&image, &ci);
+ 
+    VkImageSparseMemoryRequirementsInfo2 info2 = {
+       .sType = VK_STRUCTURE_TYPE_IMAGE_SPARSE_MEMORY_REQUIREMENTS_INFO_2,
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index d69cf7a..019688d 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1088,6 +1088,7 @@ kbase_cpu_sync_wait_many_impl(struct vk_device *device,
+       return VK_SUCCESS;
+    }
+ 
++   unsigned spins = 0;
+    while (true) {
+       for (uint32_t i = 0; i < wait_count; i++) {
+          struct kbase_cpu_sync *ks =
+@@ -1100,7 +1101,10 @@ kbase_cpu_sync_wait_many_impl(struct vk_device *device,
+       }
+       if (abs_timeout_ns == 0 || os_time_get_nano() >= abs_timeout_ns)
+          return VK_TIMEOUT;
+-      sched_yield();
++      if (++spins < 4)
++         sched_yield();
++      else
++         usleep(200);
+    }
+ }
+ 
+@@ -1342,7 +1346,10 @@ kbase_cpu_sync_export_sync_file_jm(struct vk_device *device,
+       use_fence = !(e && e[0] == '0');
+    }
+    uint64_t newest[2] = {0, 0};
+-   bool fence_ok = use_fence && panvk_kbase_export_real_fence &&
++   bool fence_ok = use_fence &&
++#ifndef MSH_OHOS
++                   panvk_kbase_export_real_fence &&
++#endif
+                    (ks->state == KBASE_CPU_SYNC_PENDING ||
+                                  ks->state == KBASE_CPU_SYNC_WAITING);
+    for (unsigned i = 0; fence_ok && i < PANVK_KBASE_SYNC_TARGET_COUNT; i++) {
+@@ -1775,18 +1782,21 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+    if (!device->drm.primary_rdev && !device->drm.render_rdev)
+       supported_extensions.EXT_physical_device_drm = false;
+ 
+-#ifdef VK_USE_PLATFORM_ANDROID_KHR
+-   /* On Android the platform loader owns swapchains (VK_ANDROID_native_buffer)
+-    * and passes calls it does not implement straight to the driver with its
+-    * own VkSwapchainKHR. Android 16's loader does not implement
+-    * vkReleaseSwapchainImagesKHR, so the driver's WSI took the loader's
+-    * swapchain object for a wsi_swapchain and called a NULL get_wsi_image:
+-    * ARMSX2 crashed whenever the screen rotated (soulexit/panvk-kirin990#8,
+-    * #11). Loaders before Android 14 do not implement the EXT version
+-    * either, and it uses the same entry points, so hide both: apps then
+-    * recreate the swapchain instead. */
+-   supported_extensions.KHR_swapchain_maintenance1 = false;
+-   supported_extensions.EXT_swapchain_maintenance1 = false;
++#if defined(VK_USE_PLATFORM_ANDROID_KHR) || defined(MSH_OHOS)
++   /* On Android and HarmonyOS the platform loader owns swapchains
++    * (VK_ANDROID_native_buffer / VK_OHOS_native_buffer) and passes calls it
++    * does not implement straight to the driver with its own VkSwapchainKHR.
++    * When vkReleaseSwapchainImagesKHR is unimplemented in the loader, the
++    * driver's WSI takes the loader's swapchain object for a wsi_swapchain and
++    * calls a NULL get_wsi_image (soulexit/panvk-kirin990#8, #11). Hide both
++    * unless PANVK_H42_ROTATION_COMPAT=0 opts out under MSH_OHOS. */
++   {
++      const char *rot_opt = getenv("PANVK_H42_ROTATION_COMPAT");
++      if (!rot_opt || rot_opt[0] != '0') {
++         supported_extensions.KHR_swapchain_maintenance1 = false;
++         supported_extensions.EXT_swapchain_maintenance1 = false;
++      }
++   }
+ #endif
+ 
+    struct vk_features supported_features;
+diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
+index a7aa9ff..9226817 100644
+--- a/src/panfrost/vulkan/panvk_v7_knobs.h
++++ b/src/panfrost/vulkan/panvk_v7_knobs.h
+@@ -210,7 +210,7 @@ panvk_v7_overlap_on(void)
+    static int v = -1;
+    if (v < 0) {
+       const char *e = getenv("PANVK_OVERLAP");
+-      v = (e && e[0]) ? e[0] != '0' : panvk_v7_is_pcsx2_app();
++      v = (e && e[0]) ? e[0] != '0' : 1;
+    }
+    return v;
+ }
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index 3fc73b7..0dd46f0 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -663,7 +663,12 @@ panvk_per_arch(cmd_init_render_state)(struct panvk_cmd_buffer *cmdbuf,
+     * All attachments need to have sample count == 1 or the provided value.
+     * But, if all attachments have 1, we would end up choosing the wrong value
+     * if we don't set it here already. */
+-   render->fb.nr_samples = ms2ss ? ms2ss_info->rasterizationSamples : 1;
++   uint32_t ms2ss_samples = ms2ss ? ms2ss_info->rasterizationSamples : 1;
++#if PAN_ARCH < 12
++   if (ms2ss_samples == VK_SAMPLE_COUNT_2_BIT)
++      ms2ss_samples = VK_SAMPLE_COUNT_4_BIT;
++#endif
++   render->fb.nr_samples = ms2ss_samples;
+ 
+    assert(pRenderingInfo->colorAttachmentCount <= PAN_MAX_RTS);
+    for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++) {
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index a145621..010d709 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -284,7 +284,10 @@ meta_gfx_end(struct panvk_cmd_buffer *cmdbuf,
+    cmdbuf->state.gfx.vs.attrib_bufs = 0;
+    cmdbuf->state.gfx.vs.indirect_attribs_infos = 0;
+    cmdbuf->state.gfx.vs.indirect_attrib_bufs_infos = 0;
+-   cmdbuf->state.gfx.vs.indirect_varying_bufs_infos = 0;
++   /* Do not reset indirect_varying_bufs_infos here: CmdClearAttachments runs
++    * inside an active batch, and resetting it makes later indexed/indirect
++    * draws in the same batch allocate from offset 0 again and overwrite
++    * earlier draws' varyings. cmd_open_batch() resets it per batch instead. */
+    cmdbuf->state.gfx.fs.rsd = 0;
+ #else
+    cmdbuf->state.gfx.fs.desc.res_table = 0;
+diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+index 38f1411..97b8a1f 100644
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -1519,6 +1519,25 @@ lower_load_constant(nir_builder *b, nir_intrinsic_instr *intr,
+     */
+    nir_def *offset =
+       nir_iadd_imm(b, intr->src[0].ssa, nir_intrinsic_base(intr));
++
++   /* msh: keep the read inside the table. HarmonyOS' shaders have reads whose
++    * index is out of range, for instance -1 (or a load that was moved out of
++    * the condition guarding it). The offset is widened to 64 bits without its
++    * sign below, so that one landed 4 GiB behind the shader: an MMU fault,
++    * the queue group is lost and HarmonyOS' renderer ends with it. What such
++    * a read gives does not matter, that it does not fault does.
++    */
++   if (!nir_src_is_const(intr->src[0])) {
++      const uint32_t bytes = intr->def.num_components * intr->def.bit_size / 8;
++      const uint32_t mul = MIN2(nir_intrinsic_align_mul(intr), 16);
++      const uint32_t rest = nir_intrinsic_align_offset(intr) % mul;
++      const uint32_t total = b->shader->constant_data_size;
++      uint32_t last = total > bytes ? total - bytes : 0;
++
++      last = last >= rest ? (last - rest) / mul * mul + rest : 0;
++      offset = nir_umin(b, offset, nir_imm_intN_t(b, last, offset->bit_size));
++   }
++
+    nir_def *base = PAN_ARCH >= 9
+                       ? nir_load_constant_base_ptr(b, 1, 64)
+                       : load_sysval(b, common, 64, constant_data);
+diff --git a/src/util/compress.c b/src/util/compress.c
+index 1f4b429..d4d2fd3 100644
+--- a/src/util/compress.c
++++ b/src/util/compress.c
+@@ -21,7 +21,37 @@
+  * IN THE SOFTWARE.
+  */
+ 
+-#ifdef HAVE_COMPRESSION
++#if defined(MSH_OHOS)
++/* No library for it here, and the phone's storage is fast: shaders are kept as they are. */
++#include <string.h>
++#include "util/compress.h"
++
++size_t
++util_compress_max_compressed_len(size_t in_data_size)
++{
++   return in_data_size;
++}
++
++size_t
++util_compress_deflate(const uint8_t *in_data, size_t in_data_size,
++                      uint8_t *out_data, size_t out_buff_size)
++{
++   if (out_buff_size < in_data_size)
++      return 0;
++   memcpy(out_data, in_data, in_data_size);
++   return in_data_size;
++}
++
++bool
++util_compress_inflate(const uint8_t *in_data, size_t in_data_size,
++                      uint8_t *out_data, size_t out_data_size)
++{
++   if (in_data_size != out_data_size)
++      return false;
++   memcpy(out_data, in_data, in_data_size);
++   return true;
++}
++#elif defined(HAVE_COMPRESSION)
+ 
+ #include <assert.h>
+ 
+diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
+index f1db823..2cca7e2 100644
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -990,6 +990,12 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
+ 
+    const char *path = os_get_option_secure("MESA_SHADER_CACHE_DIR");
+ 
++#ifdef MSH_OHOS
++   /* one place that every process of HarmonyOS sees, also from inside an app's own view of the files */
++   if (!path)
++      path = "/dev/msh_shaders";
++#endif
++
+    if (!path) {
+       path = os_get_option_secure("MESA_GLSL_CACHE_DIR");
+       if (path)
+diff --git a/src/util/log.c b/src/util/log.c
+index 489345e..b8a1083 100644
+--- a/src/util/log.c
++++ b/src/util/log.c
+@@ -158,7 +158,7 @@ mesa_log_init_once(void)
+       } else {
+          const char *log_file = os_get_option("MESA_LOG_FILE");
+          if (log_file)
+-            fp = fopen(log_file, "w");
++            fp = fopen(log_file, "a");
+       }
+ 
+       if (fp) {
+diff --git a/src/vulkan/runtime/vk_device.c b/src/vulkan/runtime/vk_device.c
+index 1f70c0f..aaad2c8 100644
+--- a/src/vulkan/runtime/vk_device.c
++++ b/src/vulkan/runtime/vk_device.c
+@@ -432,6 +432,8 @@ _vk_device_set_lost(struct vk_device *device,
+                     const char *file, int line,
+                     const char *msg, ...)
+ {
++   mesa_loge("lost: %s:%d: %s", file, line, msg);
++
+    /* This flushes out any per-queue device lost messages */
+    if (vk_device_is_lost(device))
+       return VK_ERROR_DEVICE_LOST;
+diff --git a/src/vulkan/runtime/vk_graphics_state.c b/src/vulkan/runtime/vk_graphics_state.c
+index e11d9d3..83e06b5 100644
+--- a/src/vulkan/runtime/vk_graphics_state.c
++++ b/src/vulkan/runtime/vk_graphics_state.c
+@@ -5,6 +5,7 @@
+ #include "vk_command_buffer.h"
+ #include "vk_common_entrypoints.h"
+ #include "vk_device.h"
++#include "vk_physical_device.h"
+ #include "vk_log.h"
+ #include "vk_pipeline.h"
+ #include "vk_render_pass.h"
+@@ -1817,6 +1818,20 @@ vk_graphics_pipeline_state_fill(const struct vk_device *device,
+    INFO_ALIAS(Viewport, vp);
+    INFO_ALIAS(Rasterization, rs);
+    INFO_ALIAS(Multisample, ms);
++   VkPipelineMultisampleStateCreateInfo ms_promoted;
++   VkSampleMask ms_promoted_mask;
++   if (ms_info && ms_info->rasterizationSamples == VK_SAMPLE_COUNT_2_BIT &&
++       !(device->physical->properties.framebufferColorSampleCounts &
++         VK_SAMPLE_COUNT_2_BIT)) {
++      ms_promoted = *ms_info;
++      ms_promoted.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
++      if (ms_info->pSampleMask) {
++         VkSampleMask m = *ms_info->pSampleMask & 0x3u;
++         ms_promoted_mask = m | (m << 2);
++         ms_promoted.pSampleMask = &ms_promoted_mask;
++      }
++      ms_info = &ms_promoted;
++   }
+    INFO_ALIAS(DepthStencil, ds);
+    INFO_ALIAS(ColorBlend, cb);
+ 
+@@ -2882,6 +2897,11 @@ vk_common_CmdSetRasterizationSamplesEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (rasterizationSamples == VK_SAMPLE_COUNT_2_BIT &&
++       !(cmd->base.device->physical->properties.framebufferColorSampleCounts &
++         VK_SAMPLE_COUNT_2_BIT))
++      rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
++
+    assert(rasterizationSamples <= MESA_VK_MAX_SAMPLES);
+ 
+    SET_DYN_VALUE(dyn, MS_RASTERIZATION_SAMPLES,
+diff --git a/src/vulkan/runtime/vk_nir.c b/src/vulkan/runtime/vk_nir.c
+index 91abb5a..cbd3494 100644
+--- a/src/vulkan/runtime/vk_nir.c
++++ b/src/vulkan/runtime/vk_nir.c
+@@ -23,6 +23,7 @@
+  */
+ 
+ #include "vk_nir.h"
++#include "util/log.h"
+ 
+ #include "compiler/nir/nir_xfb_info.h"
+ #include "compiler/nir/nir.h"
+@@ -61,6 +62,7 @@ spirv_nir_debug(void *private_data,
+               (unsigned long) spirv_offset, message);
+       break;
+    case NIR_SPIRV_DEBUG_LEVEL_ERROR:
++      mesa_loge("SPIR-V offset %lu: %s", (unsigned long) spirv_offset, message);   /* msh */
+       vk_loge(VK_LOG_OBJS(log_obj), "SPIR-V offset %lu: %s",
+               (unsigned long) spirv_offset, message);
+       break;
+@@ -255,6 +257,16 @@ vk_spirv_to_nir(struct vk_device *device,
+    assert(spirv_size_B >= 4 && spirv_size_B % 4 == 0);
+    assert(spirv_data[0] == SPIR_V_MAGIC_NUMBER);
+ 
++   const char *msh_dir = getenv("MSH_SPV_DIR");   /* msh: keep every shader for a look */
++   if (msh_dir) {
++      uint64_t h = 1469598103934665603ull;
++      for (size_t i = 0; i < spirv_size_B / 4; i++) h = (h ^ spirv_data[i]) * 1099511628211ull;
++      char name[256];
++      snprintf(name, sizeof name, "%s/%016llx.%d.spv", msh_dir, (unsigned long long)h, (int)stage);
++      FILE *f = fopen(name, "wx");
++      if (f) { fwrite(spirv_data, 1, spirv_size_B, f); fclose(f); }
++   }
++
+    const struct spirv_capabilities spirv_caps =
+       vk_physical_device_get_spirv_capabilities(device->physical);
+ 
+diff --git a/src/vulkan/runtime/vk_render_pass.c b/src/vulkan/runtime/vk_render_pass.c
+index e63faa8..acb064b 100644
+--- a/src/vulkan/runtime/vk_render_pass.c
++++ b/src/vulkan/runtime/vk_render_pass.c
+@@ -28,6 +28,7 @@
+ #include "vk_command_buffer.h"
+ #include "vk_common_entrypoints.h"
+ #include "vk_device.h"
++#include "vk_physical_device.h"
+ #include "vk_format.h"
+ #include "vk_framebuffer.h"
+ #include "vk_image.h"
+@@ -506,9 +507,14 @@ vk_common_CreateRenderPass2(VkDevice _device,
+    pass->dependency_count = pCreateInfo->dependencyCount;
+    pass->dependencies = dependencies;
+ 
++   const bool promote_2x =
++      !(device->physical->properties.framebufferColorSampleCounts &
++        VK_SAMPLE_COUNT_2_BIT);
+    for (uint32_t a = 0; a < pCreateInfo->attachmentCount; a++) {
+       vk_render_pass_attachment_init(&pass->attachments[a],
+                                      &pCreateInfo->pAttachments[a]);
++      if (promote_2x && pass->attachments[a].samples == VK_SAMPLE_COUNT_2_BIT)
++         pass->attachments[a].samples = VK_SAMPLE_COUNT_4_BIT;
+    }
+ 
+    struct vk_subpass_attachment *next_subpass_attachment = subpass_attachments;
+@@ -828,10 +834,13 @@ vk_common_CreateRenderPass2(VkDevice _device,
+ 
+       if (mrtss) {
+          assert(mrtss->multisampledRenderToSingleSampledEnable);
++         VkSampleCountFlagBits mrtss_samples = mrtss->rasterizationSamples;
++         if (promote_2x && mrtss_samples == VK_SAMPLE_COUNT_2_BIT)
++            mrtss_samples = VK_SAMPLE_COUNT_4_BIT;
+          subpass->mrtss = (VkMultisampledRenderToSingleSampledInfoEXT) {
+             .sType = VK_STRUCTURE_TYPE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_INFO_EXT,
+             .multisampledRenderToSingleSampledEnable = VK_TRUE,
+-            .rasterizationSamples = mrtss->rasterizationSamples,
++            .rasterizationSamples = mrtss_samples,
+          };
+       }
+    }

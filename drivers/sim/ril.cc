@@ -28,7 +28,7 @@ static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static int power[2]={1,1};                                                          // HarmonyOS' own aeroplane mode
 static int get_power_locked(int slot){ return power[slot==1]; }
 static bool power_on(int slot){ pthread_mutex_lock(&mu); int p=get_power_locked(slot); pthread_mutex_unlock(&mu); return p!=0; }
-struct NetExt{ char dns2[20]; char ip6[48]; int mtu,down_kbps,up_kbps,airplane; };
+struct NetExt{ char dns2[20]; char ip6[48]; char ip6_gw[48]; int mtu,down_kbps,up_kbps,airplane; };
 static NetExt net_ext(){
   NetExt x={}; x.mtu=1500; x.down_kbps=100000; x.up_kbps=50000;
   char b[600]; int f=open("/dev/msh/net_ext",O_RDONLY|O_CLOEXEC); if(f<0)return x;
@@ -40,6 +40,7 @@ static NetExt net_ext(){
       *v++=0;
       if(!strcmp(l,"dns2"))strncpy(x.dns2,v,sizeof(x.dns2)-1);
       else if(!strcmp(l,"ip6"))strncpy(x.ip6,v,sizeof(x.ip6)-1);
+      else if(!strcmp(l,"ip6_gw"))strncpy(x.ip6_gw,v,sizeof(x.ip6_gw)-1);
       else if(!strcmp(l,"mtu")){ int m=atoi(v); if(m>=576&&m<=9000)x.mtu=m; }
       else if(!strcmp(l,"down_kbps")){ int d=atoi(v); if(d>0)x.down_kbps=d; }
       else if(!strcmp(l,"up_kbps")){ int u=atoi(v); if(u>0)x.up_kbps=u; }
@@ -102,7 +103,8 @@ static bool where(Where&w){
   auto t=[](char*o,unsigned v){ return sprintf(o,"%u.%u.%u.%u",v&255,v>>8&255,v>>16&255,v>>24); };
   int n=t(w.ip,a[0]); sprintf(w.ip+n,"/%u",a[1]>32?32:a[1]); t(w.gw,a[2]); t(w.dns,a[3]);
   NetExt ext=net_ext();
-  strncpy(w.dns2,ext.dns2,sizeof(w.dns2)-1); w.mtu=ext.mtu; w.has6=ext.ip6[0]!=0;
+  // 仅在宿主存在真实 IPv6 默认网关时才上报 IPV4V6，避免鸿蒙网络管理因无网关 IPv6 判定连接受限
+  strncpy(w.dns2,ext.dns2,sizeof(w.dns2)-1); w.mtu=ext.mtu; w.has6=ext.ip6[0]!=0&&ext.ip6_gw[0]!=0;
   return true;
 }
 static Call dataCall(int cid,const Where&w){ return Call{0,0,cid,1,w.has6?"IPV4V6":"IP","rmnet0",w.ip,w.dns,w.dns2,w.gw,w.mtu,"","",0}; }

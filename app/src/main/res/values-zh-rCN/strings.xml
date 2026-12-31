@@ -21,7 +21,7 @@
     <string name="needs_4_19_or_newer">%1$s（需要：4.19或更高版本）</string>
     <string name="free_space">可用空间</string>
     <string name="needs">%1$s（需要：至少%2$s）</string>
-    <string name="only_adreno_and_mali_are_supported">只有Adreno（Snapdragon）以及Mali-G310、G610、G710及更新的Mali、Immortalis GPU才能显示HarmonyOS的画面。</string>
+    <string name="only_adreno_and_mali_are_supported">只有Adreno（Snapdragon）、Mali-G76（麒麟990）以及Mali-G310、G610、G710及更新的Mali、Immortalis GPU才能显示HarmonyOS的画面。</string>
     <string name="linux_4_19_or_newer">需要4.19或更高版本的内核。</string>
     <string name="creating_a_container_takes_make">创建容器需要%1$s可用空间。请先释放空间。</string>
     <string name="lift_the_battery_limit">解除电池限制</string>
@@ -405,9 +405,6 @@
 
     <!-- ==== Logs ==== -->
 
-    <string name="log_harmonyos" translatable="false">HarmonyOS</string>
-    <string name="log_init" translatable="false">init</string>
-    <string name="log_droidmony" translatable="false">Droidmony</string>
     <string name="runtime">运行时</string>
     <string name="helper">辅助进程</string>
     <string name="crashes">崩溃</string>
@@ -791,5 +788,10 @@
     <string name="bt_off">已关闭</string>
     <string name="bt_audio_route">蓝牙音频路由</string>
     <string name="bt_grant_permission">授权蓝牙权限</string>
+    <string name="oppos_own_setting">OPPO / ColorOS 后台与自启动设置</string>
+    <string name="ltpo_steady_title">高刷稳帧</string>
+    <string name="ltpo_steady_note">静止时不归零刷新率投票，减少部分面板闪屏或锁 60 Hz 卡顿</string>
+    <string name="mali_tiler_compat_title">Mali 兼容模式</string>
+    <string name="mali_tiler_compat_note">下次启动注入 PANVK_KBASE_TILER_IR=0，供排查 Find X9、麒麟 8000 等机型卡顿或超时</string>
 
 </resources>

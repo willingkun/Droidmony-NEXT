@@ -12,7 +12,7 @@ setup() { d=$1; shift; [ -f "$W/$d/build.ninja" ] || meson setup "$W/$d" "$W/mes
 make() { d=$1; shift; ninja -C "$W/$d" "$@" > "$W/link.log" 2>&1 || { grep -E 'error|FAILED' "$W/link.log" | head; exit 1; }; }
 O=$R/build; mkdir -p "$O/gles"
 if [ "$1" != gles ]; then setup out -Dgallium-drivers= -Dgles1=disabled -Dgles2=disabled -Degl=disabled; make out src/freedreno/vulkan/libvulkan_freedreno.so; cp "$W/out/src/freedreno/vulkan/libvulkan_freedreno.so" "$O/vulkan.tu.so"; fi
-if [ "$1" != vulkan ]; then setup outgl -Dgallium-drivers=zink -Dgles1=enabled -Dgles2=enabled -Degl=enabled; G=src/gallium/targets/dri/libgallium-27.0.0-devel.so; A=src/mesa/glapi; make outgl src/egl/libEGL.so.1.0.0 $G $A/es1api/libGLESv1_CM.so.1.1.0 $A/es2api/libGLESv2.so.2.0.0
+if [ "$1" != vulkan ]; then rm -f "$O/gles/libgallium-"*.so; setup outgl -Dgallium-drivers=zink -Dgles1=enabled -Dgles2=enabled -Degl=enabled; G=src/gallium/targets/dri/libgallium-27.0.0-devel.so; A=src/mesa/glapi; make outgl src/egl/libEGL.so.1.0.0 $G $A/es1api/libGLESv1_CM.so.1.1.0 $A/es2api/libGLESv2.so.2.0.0
   # the names that HarmonyOS' own libEGL.so loads its driver by; ES 3 is the same library as ES 2
   for x in src/egl/libEGL.so.1.0.0:libEGL_impl $A/es1api/libGLESv1_CM.so.1.1.0:libGLESv1_impl $A/es2api/libGLESv2.so.2.0.0:libGLESv2_impl $A/es2api/libGLESv2.so.2.0.0:libGLESv3_impl $G:libgallium-27.0.0-devel; do DYLD_LIBRARY_PATH=${OC%/lib/rustlib*}/lib LD_LIBRARY_PATH=${OC%/lib/rustlib*}/lib "$OC" --strip-unneeded "$W/outgl/${x%:*}" "$O/gles/${x#*:}.so"; done; fi
 ls -la "$O/vulkan.tu.so" "$O"/gles/lib*impl.so "$O"/gles/libgallium*

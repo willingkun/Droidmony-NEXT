@@ -13,12 +13,13 @@ object Graphics {
         soc: String,
         mali: Boolean,
         extraEnv: Map<String, String> = emptyMap(),
+        maliTilerCompat: Boolean = false,
         adrenoHint: () -> Int = { -1 },
     ): Map<String, String> {
         val env = LinkedHashMap<String, String>()
         val norm = soc.trim()
         when {
-            mali && (norm == "Tensor G4" || norm == "Tensor G3") -> env["PANVK_KBASE_TILER_IR"] = "0"
+            mali && (maliTilerCompat || norm == "Tensor G4" || norm == "Tensor G3") -> env["PANVK_KBASE_TILER_IR"] = "0"
             !mali && adrenoHint() == 1 -> env["FD_DEV_FEATURES"] = "enable_tp_ubwc_flag_hint=1"
         }
         for ((k, v) in extraEnv) if (k.isNotBlank() && v.isNotBlank()) env[k.trim()] = v.trim()

@@ -76,12 +76,16 @@ class Settings(text: String = "") {
         const val WEB_VULKAN = "web.vulkan"
         /** 是否自动启用开发者模式与无线调试（TCP），以便轻启/HAP STORE 等商店直装；首次连接仍需用户授权。 */
         const val WIRELESS_DEBUG = "hdc.tcp"
+        /** Mali 兼容开关：开启后注入 PANVK_KBASE_TILER_IR=0（供 OPPO Find X9、麒麟 8000、Pixel 等机型排查卡顿/超时）。 */
+        const val MALI_TILER_COMPAT = "mali.tiler_compat"
+        /** 高刷稳帧：开启后禁用静止期 LTPO 0 Hz 归零降刷，规避部分面板闪屏与 ColorOS 锁 60 Hz。 */
+        const val LTPO_STEADY = "display.steady"
 
         val DEFAULTS = mapOf(
             KIND to "phone", AWAKE to "1", CAMERA to "1", MIC to "1", LOOK to "natural", STRENGTH to "100", SIZE to "auto", FULL to "1", VOLUME to "1",
             OVERLAY to "0", PIP to "0", GLASS to "0", HDR to "0", PERF to "balanced", REFRESH to "auto", SCALE to "auto", ORIENT to "auto",
             JOURNAL to "0", KEEP_SIG to "0", NET to "auto", AUTOSTART to "0", MENU to "swipe", CHECK to "1", KEEP_ZIP to "1", AUTO_MIGRATE to "0", SHARE_FILES to "1",
-            WEB_VULKAN to "auto", WIRELESS_DEBUG to "1",
+            WEB_VULKAN to "auto", WIRELESS_DEBUG to "1", MALI_TILER_COMPAT to "0", LTPO_STEADY to "0",
         )
     }
 }

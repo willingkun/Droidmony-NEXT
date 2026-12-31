@@ -24,6 +24,8 @@ import java.io.File
         Group(t(R.string.performance_and_power), t(R.string.performance_mode_note)) {
             choice(R.drawable.ic_bolt, t(R.string.performance_mode), listOf("balanced" to l.t(R.string.perf_balanced), "performance" to l.t(R.string.perf_performance), "saver" to l.t(R.string.perf_saver)), s[Settings.PERF]) { set(Settings.PERF, it) }
             choice(R.drawable.ic_speed, t(R.string.refresh_rate), listOf("auto" to l.t(R.string.auto), "60" to "60 Hz", "90" to "90 Hz", "120" to "120 Hz"), s[Settings.REFRESH]) { set(Settings.REFRESH, it) }
+            switch(R.drawable.ic_speed, t(R.string.ltpo_steady_title), t(R.string.ltpo_steady_note), s.on(Settings.LTPO_STEADY), set = yes(Settings.LTPO_STEADY))
+            if (Limits.mali) switch(R.drawable.ic_memory, t(R.string.mali_tiler_compat_title), t(R.string.mali_tiler_compat_note), s.on(Settings.MALI_TILER_COMPAT), set = yes(Settings.MALI_TILER_COMPAT))
         }
         Group(t(R.string.identity), t(R.string.empty_as_in_the_firmware)) {
             for (f in Identity.fields) if (f.key != Identity.SERIAL) edit(when (f.key) { "device.name" -> R.drawable.ic_sell; "device.model" -> R.drawable.ic_phone_android; "device.hardware" -> R.drawable.ic_memory; else -> R.drawable.ic_badge }, l.t(f.text), s[f.key], Identity.original(original, f.key), check = { if (Identity.wrong(f.key, it.trim())) l.t(R.string.not_possible_here) else null }) { set(f.key, it) }

@@ -21,7 +21,7 @@
     <string name="needs_4_19_or_newer">%1$s（必要: 4.19以上）</string>
     <string name="free_space">空き容量</string>
     <string name="needs">%1$s（必要: %2$s以上）</string>
-    <string name="only_adreno_and_mali_are_supported">HarmonyOSの画面を表示できるのは、Adreno（Snapdragon）と、Mali-G310・G610・G710以降のMali・ImmortalisのGPUだけです。</string>
+    <string name="only_adreno_and_mali_are_supported">HarmonyOSの画面を表示できるのは、Adreno（Snapdragon）、Mali-G76（Kirin 990）、およびMali-G310・G610・G710以降のMali・ImmortalisのGPUだけです。</string>
     <string name="linux_4_19_or_newer">カーネル4.19以上が必要です。</string>
     <string name="creating_a_container_takes_make">コンテナの作成には%1$sの空きが必要です。先に空きを増やしてください。</string>
     <string name="lift_the_battery_limit">電池の制限を外す</string>
@@ -405,9 +405,6 @@
 
     <!-- ==== Logs ==== -->
 
-    <string name="log_harmonyos" translatable="false">HarmonyOS</string>
-    <string name="log_init" translatable="false">init</string>
-    <string name="log_droidmony" translatable="false">Droidmony</string>
     <string name="runtime">ランタイム</string>
     <string name="helper">ヘルパー</string>
     <string name="crashes">クラッシュ</string>
@@ -791,5 +788,10 @@
     <string name="bt_off">オフ</string>
     <string name="bt_audio_route">音声出力先</string>
     <string name="bt_grant_permission">Bluetooth を許可</string>
+    <string name="oppos_own_setting">OPPO / ColorOS のバックグラウンド設定</string>
+    <string name="ltpo_steady_title">リフレッシュレート固定安定</string>
+    <string name="ltpo_steady_note">静止時に投票を 0 Hz に落とさず、ちらつきや 60 Hz 固定を防ぎます</string>
+    <string name="mali_tiler_compat_title">Mali 互換モード</string>
+    <string name="mali_tiler_compat_note">次回起動時に PANVK_KBASE_TILER_IR=0 を設定（カクつき・タイムアウト切り分け用）</string>
 
 </resources>

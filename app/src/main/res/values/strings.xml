@@ -25,7 +25,7 @@
     <string name="free_space">Free space</string>
     <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
     <string name="needs">%1$s · needs %2$s</string>
-    <string name="only_adreno_and_mali_are_supported">HarmonyOS can only draw its screen on Adreno (Snapdragon) and newer Mali or Immortalis GPUs, from Mali-G310, G610 and G710 on.</string>
+    <string name="only_adreno_and_mali_are_supported">HarmonyOS can only draw its screen on Adreno (Snapdragon), Mali-G76 (Kirin 990), and newer Mali or Immortalis GPUs from Mali-G310, G610 and G710 on.</string>
     <string name="linux_4_19_or_newer">Linux 4.19 or newer is needed.</string>
     <!-- %1$s: a size, like 7 GB -->
     <string name="creating_a_container_takes_make">Creating a container takes %1$s. Make some space first.</string>
@@ -877,5 +877,10 @@
     <string name="bt_off">Off</string>
     <string name="bt_audio_route">Audio route</string>
     <string name="bt_grant_permission">Allow Bluetooth</string>
+    <string name="oppos_own_setting">OPPO / ColorOS background setting</string>
+    <string name="ltpo_steady_title">Steady refresh rate</string>
+    <string name="ltpo_steady_note">Keep refresh voting active while idle to reduce flicker or 60 Hz locking</string>
+    <string name="mali_tiler_compat_title">Mali compatibility mode</string>
+    <string name="mali_tiler_compat_note">Sets PANVK_KBASE_TILER_IR=0 on next start for testing stutter or queue timeouts</string>
 
 </resources>

@@ -7,9 +7,12 @@ import droidmony.Graphics
 object Gpu {
     @JvmStatic private external fun hint(): Int
 
-    @JvmStatic fun environment(): Map<String, String> = try {
+    @JvmStatic fun environment(): Map<String, String> = environment(null)
+
+    @JvmStatic fun environment(conf: droidmony.Settings?): Map<String, String> = try {
         val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else ""
-        Graphics.environment(soc, Limits.mali) {
+        val tilerCompat = conf?.on(droidmony.Settings.MALI_TILER_COMPAT) == true
+        Graphics.environment(soc, Limits.mali, maliTilerCompat = tilerCompat) {
             System.loadLibrary("gpu")
             val h = hint()
             if (h >= 0) android.util.Log.i("msh", "Adreno 740: Android's driver ${if (h == 1) "sets" else "does not set"} the hint for compressed pictures")

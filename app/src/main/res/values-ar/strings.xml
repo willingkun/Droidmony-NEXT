@@ -25,7 +25,7 @@
     <string name="free_space">المساحة المتاحة</string>
     <!-- %1$s: free space, like 20 GB; %2$s: space that is needed -->
     <string name="needs">%1$s · المطلوب %2$s</string>
-    <string name="only_adreno_and_mali_are_supported">لا يستطيع HarmonyOS رسم شاشته إلا على معالجات الرسوميات Adreno (Snapdragon) ومعالجات Mali أو Immortalis الأحدث، بدءًا من Mali-G310 وG610 وG710.</string>
+    <string name="only_adreno_and_mali_are_supported">لا يستطيع HarmonyOS رسم شاشته إلا على معالجات الرسوميات Adreno (Snapdragon) وMali-G76 (Kirin 990) ومعالجات Mali أو Immortalis الأحدث، بدءًا من Mali-G310 وG610 وG710.</string>
     <string name="linux_4_19_or_newer">مطلوب Linux 4.19 أو أحدث.</string>
     <!-- %1$s: a size, like 7 GB -->
     <string name="creating_a_container_takes_make">إنشاء الحاوية يتطلب %1$s. وفّر بعض المساحة أولًا.</string>
@@ -664,9 +664,6 @@
     <string name="original_signature_kept_profile_hint">تم الاحتفاظ بالتوقيع الأصلي (لم تتم إعادة التوقيع). عدم تطابق الشهادة أو Profile أو UDID: أضف UDID هذه الحاوية إلى Profile أو استخدم توقيع Release.</string>
     <string name="original_signature_kept_delivery_devmode">تم الاحتفاظ بالتوقيع الأصلي (لم تتم إعادة التوقيع). اجتاز Profile فحص UDID لكن تعذّر إرساله (9568404). وضع المطوّر متوقف — فعّله من النظام → وضع المطوّر، ثم أعد تشغيل HarmonyOS وحاول مجددًا.</string>
     <string name="original_signature_kept_delivery_hint">تم الاحتفاظ بالتوقيع الأصلي (لم تتم إعادة التوقيع). اجتاز Profile فحص UDID لكن تعذّر إرساله (9568404 — خطأ في مسار installd/code_sign أو profile التصحيح أو في الأذونات).</string>
-    <string name="log_harmonyos" translatable="false">HarmonyOS</string>
-    <string name="log_init" translatable="false">init</string>
-    <string name="log_droidmony" translatable="false">Droidmony</string>
     <string name="new_imei">IMEI جديد؟</string>
     <string name="both_imei_are_replaced">يحصل HarmonyOS على رقمي IMEI وMEID جديدين عشوائيين. قد تتعامل التطبيقات مع ذلك على أنه جهاز آخر. لن يتغير IMEI الخاص بالهاتف نفسه.</string>
     <string name="make_new_imei">إنشاء IMEI جديد</string>
@@ -827,4 +824,9 @@
     <string name="bt_off">متوقف</string>
     <string name="bt_audio_route">توجيه الصوت</string>
     <string name="bt_grant_permission">السماح بـ Bluetooth</string>
+    <string name="oppos_own_setting">إعدادات الخلفية لـ OPPO / ColorOS</string>
+    <string name="ltpo_steady_title">تثبيت معدل التحديث</string>
+    <string name="ltpo_steady_note">إبقاء طلب معدل التحديث نشطًا عند السكون لتقليل الوميض أو القفل على 60 Hz</string>
+    <string name="mali_tiler_compat_title">وضع توافق Mali</string>
+    <string name="mali_tiler_compat_note">تعيين PANVK_KBASE_TILER_IR=0 عند التشغيل القادم لاختبار التقطيع أو المهلة</string>
 </resources>

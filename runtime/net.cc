@@ -66,13 +66,46 @@ static void link(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ bool lo=i==LO,up=l
 static void addr(Msg&m,const Nlh&q,u16 type,u16 fl,int i,const Cfg&c){ bool lo=i==LO; u8 h[8]={2,(u8)(lo?8:c.prefix),0x80,(u8)(lo?254:0),(u8)i,0,0,0}; m.begin(type,fl,q); m.raw(h,8); u32 a=lo?0x0100007f:c.ip; m.a32(1,a); m.a32(2,a); if(!lo)m.a32(4,a|~mask(c.prefix)); m.attr(3,IF[i],strlen(IF[i])+1); m.end(); }
 static void addr6(Msg&m,const Nlh&q,u16 type,u16 fl,int i,const Cfg&c){ u8 h[8]={10,(u8)(i==LO?128:c.p6),0,(u8)(i==LO?254:0),(u8)i,0,0,0}; u8 lo6[16]={0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}; m.begin(type,fl,q); m.raw(h,8); m.attr(1,i==LO?lo6:c.ip6,16); m.attr(3,IF[i],strlen(IF[i])+1); m.end(); }
 static void route(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ u8 h[12]={2,0,0,0,254,3,0,1}; m.begin(24,fl,q); m.raw(h,12); m.a32(15,254); m.a32(5,c.gw); m.a32(4,i); m.a32(7,c.ip); m.end(); }
-static void route6(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ u8 h[12]={10,0,0,0,254,3,0,1}; m.begin(24,fl,q); m.raw(h,12); m.a32(15,254); if(c.gw6[0]||c.gw6[1])m.attr(5,c.gw6,16); m.a32(4,i); m.end(); }
+static bool has_gw6(const Cfg&c){ u8 z=0; for(int i=0;i<16;i++)z|=c.gw6[i]; return z!=0; }
+static void route6(Msg&m,const Nlh&q,u16 fl,int i,const Cfg&c){ if(!has_gw6(c))return; u8 h[12]={10,0,0,0,254,3,0,1}; m.begin(24,fl,q); m.raw(h,12); m.a32(15,254); m.attr(5,c.gw6,16); m.a32(4,i); m.end(); }
 static void err(Msg&m,const Nlh&q,int e){ m.begin(2,0,q); m.raw(&e,4); m.raw(&q,16); m.end(); }
 static void tell_link(int i){ Msg m; Nlh q={}; link(m,q,0,i,cfg()); tell_all(0,m.b,m.n); }
+static void tell_addr_route(int i,bool on,const Cfg&c){
+  Msg m; Nlh q={};
+  if(c.ip)addr(m,q,on?20:21,0,i,c);
+  if(c.has6)addr6(m,q,on?20:21,0,i,c);
+  if(m.n)tell_all(0,m.b,m.n);
+  if(on){
+    Msg r;
+    if(c.ip)route(r,q,0,i,c);
+    if(c.has6&&has_gw6(c))route6(r,q,0,i,c);
+    if(r.n)tell_all(0,r.b,r.n);
+  }
+}
 static void link_up(int i,bool up){ if(turn(A->net.up,i,up))tell_link(i); }
 static void addr_set(int i,bool on){ turn(A->net.addr,i,on); Msg m; Nlh q={}; addr(m,q,on?20:21,0,i,cfg()); tell_all(0,m.b,m.n); }
-/// `msh -d` calls this when the app has written run/net anew: 同步推送 eth0/wlan0/rmnet0 全部接口的链路变化。
-void net_changed(){ static u32 last_mask=~0u; Cfg c=cfg(); u32 mask_now=0; for(int i=ETH;i<=RMNET;i++)if(carrier(i,c))mask_now|=1u<<i; if(last_mask!=mask_now){ u32 diff=last_mask==~0u?0xeu:(last_mask^mask_now); last_mask=mask_now; for(int i=ETH;i<=RMNET;i++)if((diff>>i&1)&&has(A->net.up,i))tell_link(i); } }
+/// `msh -d` calls this when run/net or /dev/msh/net_ext changes: 同步推送链路、IPv4/IPv6 地址与有效默认路由变化，避免切网后应用层停留在旧状态。
+void net_changed(){
+  static u32 last_mask=~0u;
+  static int last_act=0;
+  static u64 last_sig=0;
+  Cfg c=cfg();
+  u64 sig=1469598103934665603ull;
+  auto mix=[&](const void*p,u32 len){ const u8*s=(const u8*)p; for(u32 k=0;k<len;k++)sig=(sig^s[k])*1099511628211ull; };
+  mix(&c.ip,4); mix(&c.prefix,4); mix(&c.gw,4); mix(&c.kind,4); mix(&c.has6,1); mix(c.ip6,16); mix(c.gw6,16); mix(&c.p6,4);
+  u32 mask_now=0; for(int i=ETH;i<=RMNET;i++)if(carrier(i,c))mask_now|=1u<<i;
+  int act=c.kind==2?WLAN:c.kind==3?RMNET:c.kind==1?ETH:0;
+  if(last_mask!=mask_now){
+    u32 diff=last_mask==~0u?0xeu:(last_mask^mask_now);
+    last_mask=mask_now;
+    for(int i=ETH;i<=RMNET;i++)if((diff>>i&1)&&has(A->net.up,i))tell_link(i);
+  }
+  if(last_sig!=sig){
+    if(last_act&&last_act!=act&&has(A->net.addr,last_act))tell_addr_route(last_act,false,c);
+    if(act&&carrier(act,c)&&has(A->net.addr,act))tell_addr_route(act,true,c);
+    last_sig=sig; last_act=act;
+  }
+}
 /// The kernel's news about devices (uevents), as far as the app tells any (the battery): `msh -d` gives what it writes into run/uevent to whoever listens; lines there, strings with a zero at the end on the way.
 void uev_tell(){ static u64 last; char b[400]; memcpy(b,root,rootlen); memcpy(b+rootlen,"/../run/uevent",15); i64 f=sc(N_openat,-100,(u64)b,02000000); if(f<0)return; static char m[2048]; i64 n=sc(N_read,(u64)f,(u64)m,sizeof m); sc(N_close,(u64)f); if(n<=0)return;
   u64 h=1469598103934665603ull; for(i64 i=0;i<n;i++){ h=(h^(u8)m[i])*1099511628211ull; if(m[i]=='\n')m[i]=0; } if(h==last)return; last=h; tell_all(15,m,(u32)n); } // the same as before: another file of run has changed
@@ -86,7 +119,7 @@ static int asks(const Nlh*h,u32 l){ const u8*p=(const u8*)h; int i=0; if(l>=32)m
 static void answer(int proto,const Nlh*h,u32 l,Msg&m){ Nlh q=*h; if(!q.pid)q.pid=mypid(); if(proto==16){ err(m,q,-2); return; } if(proto)return; bool dump=(h->flags&0x300)==0x300; u16 fl=dump?2:0; int t=h->type; Cfg c=cfg();
   if(t==18){ if(dump)for(int i=1;i<=LAST;i++)link(m,q,fl,i,c); else { int i=asks(h,l); if(i<0){ err(m,q,-19); return; } link(m,q,fl,i,c); } }
   else if(t==22){ u8 fam=((const u8*)h)[16]; if(fam!=10){ addr(m,q,20,fl,LO,c); for(int i=2;i<=LAST;i++)if(has(A->net.addr,i)&&c.ip)addr(m,q,20,fl,i,c); } if(fam==0||fam==10){ addr6(m,q,20,fl,LO,c); int act=c.kind==2?WLAN:c.kind==3?RMNET:ETH; if(c.has6&&has(A->net.addr,act))addr6(m,q,20,fl,act,c); } }
-  else if(t==26){ int i=c.kind==2?WLAN:c.kind==3?RMNET:ETH; u8 fam=((const u8*)h)[16]; bool sent=false; if(fam!=10&&c.ip&&has(A->net.addr,i)){ route(m,q,fl,i,c); sent=true; } if((fam==0||fam==10)&&c.has6&&has(A->net.addr,i)){ route6(m,q,fl,i,c); sent=true; } if(!sent&&!dump){ err(m,q,-101); return; } }
+  else if(t==26){ int i=c.kind==2?WLAN:c.kind==3?RMNET:ETH; u8 fam=((const u8*)h)[16]; bool sent=false; if(fam!=10&&c.ip&&has(A->net.addr,i)){ route(m,q,fl,i,c); sent=true; } if((fam==0||fam==10)&&c.has6&&has_gw6(c)&&has(A->net.addr,i)){ route6(m,q,fl,i,c); sent=true; } if(!sent&&!dump){ err(m,q,-101); return; } }
   else if(!dump){ if(t==20||t==21){ int i=0; if(l>=24)memcpy(&i,(const u8*)h+20,4); if(i>=2&&i<=LAST&&((const u8*)h)[16]==2)addr_set(i,t==20); } if(h->flags&4)err(m,q,0); return; }
   if(dump){ int z=0; m.begin(3,2,q); m.raw(&z,4); m.end(); } else if(h->flags&4)err(m,q,0); }
 // ---- packets ---- the router's side of DHCP: whoever asks gets the address the phone already has; and the router's answer to "who are you" (ARP)

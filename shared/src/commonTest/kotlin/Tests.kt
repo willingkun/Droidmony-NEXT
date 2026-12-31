@@ -17,6 +17,11 @@ class Tests {
             mapOf("PANVK_KBASE_IMPORT_CLEAR" to "1"),
             Graphics.environment("Kirin 8000", true, mapOf("PANVK_KBASE_IMPORT_CLEAR" to "1")),
         )
+        assertEquals(
+            mapOf("PANVK_KBASE_TILER_IR" to "0"),
+            Graphics.environment("MT6993", true, maliTilerCompat = true),
+        )
+        assertTrue(Graphics.environment("MT6993", true, maliTilerCompat = false).isEmpty())
     }
 
     @Test fun glow() {
