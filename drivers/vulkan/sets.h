@@ -16,4 +16,6 @@ template<class Layout,class Set> struct Binds {
   }
   // 需要恢复该集合时，按顺序重新绑定它最后一次绑定以及后续与它共享集合的绑定。
   template<class F> void again(unsigned set,F bind)const{ int i=n-1; while(i>=0&&!(c[i].mask()>>set&1))i--; if(i>=0)for(;i<n;i++)bind(c[i]); }
+  // 完整恢复全部仍有效的图形描述符集绑定（用于模糊管线因 set 0..4 layout 不兼容作废已有绑定后）。
+  template<class F> void all(F bind)const{ for(int i=0;i<n;i++)bind(c[i]); }
 };

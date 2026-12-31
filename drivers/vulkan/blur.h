@@ -103,9 +103,9 @@ API void x_vkCmdSetScissor(VkCommandBuffer c,u32 f,u32 n,const VkRect2D*v){ if(!
 // the small values HarmonyOS' shaders are given, among them the size of the picture: told once per pass, and the blur's own go to the same place. Without putting them back all that is drawn after a blur in the same pass (the colour of a panel) lands beside the picture
 API void x_vkCmdPushConstants(VkCommandBuffer c,VkPipelineLayout l,VkShaderStageFlags f,u32 o,u32 n,const void*v){ Cmd&s=cmd_of(c); for(u32 at=0;at<n;at+=64){ u32 k=n-at<64?n-at:64; int i=0; while(i<s.npush&&(s.push[i].o!=o+at||s.push[i].n!=k||s.push[i].f!=f))i++; if(i==s.npush){ if(s.npush==24){ for(int j=0;j<23;j++)s.push[j]=s.push[j+1]; i=23; } else i=s.npush++; } auto&p=s.push[i]; p.l=l; p.f=f; p.o=o+at; p.n=k; memcpy(p.v,(const u8*)v+at,k); }
  D(vkCmdPushConstants)(c,l,f,o,n,v); }
-// 当模糊使用低集合号（set 3）时记录图形描述符集绑定，便于模糊完成后恢复 HarmonyOS 原有状态。
+// 统一记录图形描述符集绑定（set 0..4）：模糊管线使用空 placeholder layout，会按 Vulkan 规范作废 set 0..4 的既有绑定。
 API void x_vkCmdBindDescriptorSets(VkCommandBuffer c,VkPipelineBindPoint p,VkPipelineLayout l,u32 first,u32 n,const VkDescriptorSet*s,u32 noff,const u32*off){
-  if(p==VK_PIPELINE_BIND_POINT_GRAPHICS){ u32 lim=set_limit(); if(lim&&blur_set(lim)==hps_low)cmd_of(c).sets.add(l,first,n,s,noff,off); }
+  if(p==VK_PIPELINE_BIND_POINT_GRAPHICS)cmd_of(c).sets.add(l,first,n,s,noff,off);
   D(vkCmdBindDescriptorSets)(c,p,l,first,n,s,noff,off);
 }
 // ---- the blur ----
@@ -224,4 +224,4 @@ API void x_vkCmdDrawImageEffectHUAWEI(VkCommandBuffer c,const HpsInfo*i){ auto*g
  VkRenderPassBeginInfo resume=s.b;
  if(p->cont)resume.renderPass=p->cont;
  D(vkCmdBeginRenderPass)(c,&resume,VK_SUBPASS_CONTENTS_INLINE); D(vkCmdBindPipeline)(c,VK_PIPELINE_BIND_POINT_GRAPHICS,last); VkViewport vp={(float)i->to.offset.x,(float)i->to.offset.y,(float)w,(float)h,0,1}; D(vkCmdSetViewport)(c,0,1,&vp); D(vkCmdSetScissor)(c,0,1,&i->to); bind(VK_PIPELINE_BIND_POINT_GRAPHICS,v[1],VK_IMAGE_LAYOUT_GENERAL,VK_NULL_HANDLE); D(vkCmdPushConstants)(c,b->lay,both,0,sizeof u,&u); D(vkCmdDraw)(c,3,1,0,0);
- if(s.has_vp)D(vkCmdSetViewport)(c,0,1,&s.vp); if(s.has_sc)D(vkCmdSetScissor)(c,0,1,&s.sc); for(int k=0;k<s.npush;k++){ auto&q=s.push[k]; D(vkCmdPushConstants)(c,q.l,q.f,q.o,q.n,q.v); } s.sets.again(b->set_index,[&](const auto&q){ D(vkCmdBindDescriptorSets)(c,VK_PIPELINE_BIND_POINT_GRAPHICS,q.l,q.first,q.n,q.s,q.noff,q.off); }); if(s.pipe)D(vkCmdBindPipeline)(c,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipe); pass_release(p); }
+ if(s.has_vp)D(vkCmdSetViewport)(c,0,1,&s.vp); if(s.has_sc)D(vkCmdSetScissor)(c,0,1,&s.sc); for(int k=0;k<s.npush;k++){ auto&q=s.push[k]; D(vkCmdPushConstants)(c,q.l,q.f,q.o,q.n,q.v); } s.sets.all([&](const auto&q){ D(vkCmdBindDescriptorSets)(c,VK_PIPELINE_BIND_POINT_GRAPHICS,q.l,q.first,q.n,q.s,q.noff,q.off); }); if(s.pipe)D(vkCmdBindPipeline)(c,VK_PIPELINE_BIND_POINT_GRAPHICS,s.pipe); pass_release(p); }

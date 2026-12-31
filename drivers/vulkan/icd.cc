@@ -441,8 +441,8 @@ static bool spirv_uses_input_attachment(const VkShaderModuleCreateInfo*c){
     u32 w=c->pCode[i],len=w>>16,op=w&0xffffu;
     if(!len||i+len>words)break;
     if(op==17&&len>=2&&c->pCode[i+1]==40)return true; // OpCapability InputAttachment
-    // 仅在 SPIR-V 头部声明段（Capability/Extension/ExtInstImport/MemoryModel/EntryPoint/ExecutionMode/Source/Name/String）内继续步进
-    if(op!=17&&op!=10&&op!=11&&op!=14&&op!=15&&op!=16&&op!=3&&op!=4&&op!=5&&op!=6&&op!=7&&op!=8&&op!=331)break;
+    // 仅在 SPIR-V 头部声明段（含 SourceContinued/ModuleProcessed 等前导指令）内继续步进
+    if(op!=17&&op!=10&&op!=11&&op!=14&&op!=15&&op!=16&&op!=2&&op!=3&&op!=4&&op!=5&&op!=6&&op!=7&&op!=8&&op!=330&&op!=331)break;
     i+=len;
   }
   return false;
