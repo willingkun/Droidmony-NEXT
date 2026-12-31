@@ -221,6 +221,7 @@
     <string name="android_has_too_little_free">Androidの空き容量が足りません。200 MB以上の空きを作ってから、もう一度試してください。</string>
     <string name="a_file_the_container_needs">コンテナに必要なファイルが見つかりません。</string>
     <string name="the_files_droidmony_brings_cannot">Droidmonyに含まれる更新用のファイルを読み込めません。Droidmonyをインストールし直してください。</string>
+    <string name="unreadable_runtime_archive">APK 内の msh.bin を読み込めません。プロジェクトのリリースページから完全な APK をダウンロードしてください。保存済みのファームウェア ZIP は再利用できます。</string>
     <string name="an_error_came_up_during">更新の途中でエラーが発生しました。</string>
     <string name="droidmony_needs_an_update">Droidmonyの更新が必要です</string>
     <string name="this_container_was_used_with">このコンテナはDroidmony %1$sで使われていたため、現在のDroidmony %2$sでは起動できません。\n\nDroidmonyを%1$s以降に更新してから、もう一度起動してください。</string>

@@ -251,6 +251,22 @@ object Firmware {
     private fun link(f: File, to: String) { place(f); java.nio.file.Files.createSymbolicLink(f.toPath(), java.nio.file.Paths.get(to)) }
 
     // ---- Droidmony's own files, which come as an archive (tools/pack.sh) ----
+    /** Check the whole gzip stream, including its trailer, before downloading or extracting a firmware. */
+    fun checkArchive(source: InputStream) {
+        source.use { raw ->
+            java.util.zip.GZIPInputStream(raw, 65536).use { gzip ->
+                val buffer = ByteArray(65536)
+                var size = 0L
+                while (true) {
+                    val n = gzip.read(buffer)
+                    if (n < 0) break
+                    size += n
+                }
+                if (size < 512) throw EOFException("msh.bin: missing tar header")
+            }
+        }
+    }
+
     /** Goes through a tar archive (ustar): name, kind, mode, link and content of each entry. */
     private class Entry(val name: String, val kind: Char, val run: Boolean, val link: String, val size: Long)
     private fun walk(i: InputStream, each: (Entry, InputStream) -> Unit) { while (true) { val h = try { i.full(512) } catch (e: EOFException) { return }; if (h[0].toInt() == 0) return; fun s(o: Int, n: Int) = String(h, o, n).substringBefore('\u0000')

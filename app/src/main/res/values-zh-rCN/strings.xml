@@ -221,6 +221,7 @@
     <string name="android_has_too_little_free">Android的可用空间不足。请先释放至少200 MB空间，然后重试。</string>
     <string name="a_file_the_container_needs">找不到容器所需的文件。</string>
     <string name="the_files_droidmony_brings_cannot">无法读取Droidmony自带的更新文件。请重新安装Droidmony。</string>
+    <string name="unreadable_runtime_archive">无法读取应用安装包内的 msh.bin。请从项目发布页下载完整的 APK。已保存的固件 ZIP 可以继续使用。</string>
     <string name="an_error_came_up_during">更新过程中发生错误。</string>
     <string name="droidmony_needs_an_update">需要更新Droidmony</string>
     <string name="this_container_was_used_with">此容器曾由Droidmony %1$s使用，当前的Droidmony %2$s无法启动它。\n\n请将Droidmony更新到%1$s或更高版本，然后重新启动。</string>
