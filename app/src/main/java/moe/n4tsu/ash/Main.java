@@ -69,27 +69,12 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     Display d0 = getDisplay(); droidmony.Settings c = conf; if (d0 == null || c == null) return;
     int mode = c.perfCode(), cap = c.refreshCap();
     int target = cap > 0 ? cap : (mode == 2 || thermalLevel >= 2 ? 60 : 0);
-    Display.Mode cur = d0.getMode(), best = null;
-    for (Display.Mode m : d0.getSupportedModes()) {
-      if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
-      if (target <= 0) {
-        if (best == null || m.getRefreshRate() > best.getRefreshRate()) best = m;
-      } else {
-        float mr = m.getRefreshRate();
-        if (best == null) { best = m; continue; }
-        float br = best.getRefreshRate();
-        boolean mOk = mr + 1f >= target, bOk = br + 1f >= target;
-        if (mOk && !bOk) best = m;
-        else if (mOk && bOk && mr < br) best = m;
-        else if (!mOk && !bOk && mr > br) best = m;
-      }
-    }
-    int modeId = best != null ? best.getModeId() : 0;
-    float prefHz = best != null ? best.getRefreshRate() : (target > 0 ? target : 120f);
-    if (modeId == lastModeId && Math.abs(prefHz - lastPrefHz) < 0.5f) return;
-    lastModeId = modeId; lastPrefHz = prefHz;
+    // 自动模式（target<=0）不强改 preferredDisplayModeId，与原版一致，避免部分 OLED/LTPO 面板切模式闪屏
+    float prefHz = target > 0 ? (float) target : 0f;
+    if (lastModeId == 0 && Math.abs(prefHz - lastPrefHz) < 0.5f) return;
+    lastModeId = 0; lastPrefHz = prefHz;
     Window w = getWindow(); WindowManager.LayoutParams p = w.getAttributes();
-    p.preferredDisplayModeId = modeId; p.preferredRefreshRate = prefHz; w.setAttributes(p);
+    p.preferredDisplayModeId = 0; p.preferredRefreshRate = prefHz; w.setAttributes(p);
   }
   protected void onNewIntent(android.content.Intent i) { super.onNewIntent(i); if (i.getBooleanExtra("stop", false)) off(); if (i.getBooleanExtra("menu", false)) menu = true; int k = i.getIntExtra("key", 0); if (k > 0) key(k); if (i.getBooleanExtra("keys", false) && touch != null && frames() > 0) { soft.show(!soft.getShown()); devices(); } }
   /** Settings that count at once: the overlay, the volume keys, what HarmonyOS is told about the network, the time zone, performance tuning, PiP. */
@@ -222,13 +207,24 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   int rotation() { if (pc) return 0; Display d = getDisplay(); return d != null ? (d.getRotation() + natural) % 4 : (pose >= 0 ? pose : 0); }
   // A half turn does not resize the surface.
   int lastHz;
+  int maxHz(Display d) {
+    if (d == null) return lastHz > 0 ? lastHz : 60;
+    float best = d.getMode().getRefreshRate();
+    Display.Mode cur = d.getMode();
+    for (Display.Mode m : d.getSupportedModes()) {
+      if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight() && m.getRefreshRate() > best)
+        best = m.getRefreshRate();
+    }
+    return Math.round(best);
+  }
   final DisplayManager.DisplayListener displays = new DisplayManager.DisplayListener() {
     public void onDisplayAdded(int id) { }
     public void onDisplayRemoved(int id) { }
     public void onDisplayChanged(int id) {
       Display d = getDisplay(); if (d == null || d.getDisplayId() != id) return;
-      int hz = Math.round(d.getMode().getRefreshRate());
-      if (hz >= 30 && hz != lastHz) { lastHz = hz; synchronized (turnOf) { if (whose == 1) rate(hz); } }
+      // 使用面板支持的最高刷新率而非 LTPO 瞬态档位，避免 30/60/90/120 Hz 反复跳变造成闪屏与锁帧
+      int hz = maxHz(d);
+      if (hz >= 60 && hz != lastHz) { lastHz = hz; synchronized (turnOf) { if (whose == 1) rate(hz); } }
       if (panel == null) return;
       if (pc) lies(d.getRotation() * 90);
       else if (panel.getRotation() != rotation()) view.postOnAnimation(() -> view.post(() -> {
@@ -262,7 +258,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       if (tablet && resized && touch != null && root != null && panelW > 0 && panelH > 0) try { put(new File(root, "sys/devices/virtual/input/input0/size"), panelW + " " + panelH); } catch (IOException e) { }
       android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
       dots = pc ? Panel.Companion.physicalPpi(dm.xdpi, dm.ydpi, dm.densityDpi) : dm.densityDpi; whose = 1;
-      int hz = d != null ? Math.round(d.getMode().getRefreshRate()) : (lastHz > 0 ? lastHz : 60); lastHz = hz;
+      int hz = maxHz(d); lastHz = hz;
       surface(holder.getSurface(), w, h, hz, dots, panelW, panelH, r);
     }
     sized.countDown();

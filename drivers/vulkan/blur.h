@@ -101,7 +101,7 @@ API void x_vkCmdBindPipeline(VkCommandBuffer c,VkPipelineBindPoint p,VkPipeline 
 API void x_vkCmdSetViewport(VkCommandBuffer c,u32 f,u32 n,const VkViewport*v){ if(!f&&n){ Cmd&s=cmd_of(c); s.vp=*v; s.has_vp=true; } D(vkCmdSetViewport)(c,f,n,v); }
 API void x_vkCmdSetScissor(VkCommandBuffer c,u32 f,u32 n,const VkRect2D*v){ if(!f&&n){ Cmd&s=cmd_of(c); s.sc=*v; s.has_sc=true; } D(vkCmdSetScissor)(c,f,n,v); }
 // the small values HarmonyOS' shaders are given, among them the size of the picture: told once per pass, and the blur's own go to the same place. Without putting them back all that is drawn after a blur in the same pass (the colour of a panel) lands beside the picture
-API void x_vkCmdPushConstants(VkCommandBuffer c,VkPipelineLayout l,VkShaderStageFlags f,u32 o,u32 n,const void*v){ Cmd&s=cmd_of(c); for(u32 at=0;at<n;at+=64){ u32 k=n-at<64?n-at:64; int i=0; while(i<s.npush&&(s.push[i].o!=o+at||s.push[i].n!=k||s.push[i].f!=f))i++; if(i==s.npush){ if(s.npush==24){ for(int j=0;j<23;j++)s.push[j]=s.push[j+1]; i=23; } else i=s.npush++; } auto&p=s.push[i]; p.l=l; p.f=f; p.o=o+at; p.n=k; memcpy(p.v,(const u8*)v+at,k); }
+API void x_vkCmdPushConstants(VkCommandBuffer c,VkPipelineLayout l,VkShaderStageFlags f,u32 o,u32 n,const void*v){ Cmd&s=cmd_of(c); for(u32 at=0;at<n;at+=64){ u32 k=n-at<64?n-at:64; int i=0; while(i<s.npush&&(s.push[i].o!=o+at||s.push[i].n!=k||s.push[i].f!=f))i++; if(i<s.npush){ for(int j=i;j+1<s.npush;j++)s.push[j]=s.push[j+1]; s.npush--; } else if(s.npush==24){ for(int j=0;j<23;j++)s.push[j]=s.push[j+1]; s.npush--; } auto&p=s.push[s.npush++]; p.l=l; p.f=f; p.o=o+at; p.n=k; memcpy(p.v,(const u8*)v+at,k); }
  D(vkCmdPushConstants)(c,l,f,o,n,v); }
 // 统一记录图形描述符集绑定（set 0..4）：模糊管线使用空 placeholder layout，会按 Vulkan 规范作废 set 0..4 的既有绑定。
 API void x_vkCmdBindDescriptorSets(VkCommandBuffer c,VkPipelineBindPoint p,VkPipelineLayout l,u32 first,u32 n,const VkDescriptorSet*s,u32 noff,const u32*off){
@@ -172,11 +172,7 @@ static bool blur_room(Blur&d,Blur::Room&b,u32 w,u32 h){
   VkImageViewCreateInfo vi={VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image=np.img[i]; vi.viewType=VK_IMAGE_VIEW_TYPE_2D; vi.format=c.format; vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
   if(D(vkCreateImageView)(d.d,&vi,nullptr,&np.view[i])){ pair_destroy(d.d,np); return false; }
  }
- if(b.cur.img[0]){
-  Blur::Pair&slot=d.retired[d.ret_pos++&31];
-  if(slot.img[0])pair_destroy(d.d,slot);
-  slot=b.cur;
- }
+ // 与原版一致：扩容时保留旧缓冲不提前销毁，避免 GPU 在途访问已释放图像引起闪花或崩溃
  b.cur=np; b.w=w; b.h=h; return true;
 }
 static Blur::Room*blur_mine(Blur&b){ int t=(int)gettid(); for(auto&r:b.room)if(r.tid==t)return &r; for(auto&r:b.room)if(!r.tid){ r.tid=t; return &r; } return &b.room[t&31]; }
@@ -214,12 +210,12 @@ API void x_vkCmdDrawImageEffectHUAWEI(VkCommandBuffer c,const HpsInfo*i){ auto*g
  // 将降采样核上限从 6x6（36 次纹理采样）收敛到 4x4（16 次采样），视觉与后续高斯模糊一致但降低约 55% 毛玻璃显存带宽与 GPU 发热
  auto tap=[](float a,float b){ int n=(int)(a/b/2+.99f); return n<1?1:n>4?4:n; }; u.taps[0]=tap(fw,w); u.taps[1]=tap(fh,h);
  const VkShaderStageFlags both=VK_SHADER_STAGE_COMPUTE_BIT|VK_SHADER_STAGE_FRAGMENT_BIT; auto bind=[&](VkPipelineBindPoint at,VkImageView from,VkImageLayout fl,VkImageView to){ VkDescriptorImageInfo a={b->smp,from,fl},o={VK_NULL_HANDLE,to,VK_IMAGE_LAYOUT_GENERAL}; VkWriteDescriptorSet ws[2]={{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,VK_NULL_HANDLE,0,0,1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,&a},{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,VK_NULL_HANDLE,1,0,1,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,&o}}; D(vkCmdPushDescriptorSetKHR)(c,at,b->lay,b->set_index,to?2:1,ws); };
- // 使用精准阶段屏障（补齐 FRAGMENT_SHADER_BIT / SHADER_READ_BIT），避免复用 im[0..1] 时与上一次毛玻璃采样发生 WAR 竞态闪屏
- D(vkCmdEndRenderPass)(c); VkImageMemoryBarrier ib[2]; for(int k=0;k<2;k++)ib[k]={VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,im[k],{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
- barrier(c,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,2,ib);
+ // 恢复原版全阶段完整内存屏障，消除缩窄屏障引发的跨阶段毛玻璃读写竞态闪屏
+ D(vkCmdEndRenderPass)(c); VkImageMemoryBarrier ib[2]; for(int k=0;k<2;k++)ib[k]={VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,nullptr,0,VK_ACCESS_SHADER_WRITE_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,im[k],{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+ barrier(c,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_ACCESS_MEMORY_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,2,ib);
  D(vkCmdBindPipeline)(c,VK_PIPELINE_BIND_POINT_COMPUTE,b->shrink); bind(VK_PIPELINE_BIND_POINT_COMPUTE,i->src,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,v[0]); D(vkCmdPushConstants)(c,b->lay,both,0,sizeof u,&u); D(vkCmdDispatch)(c,(w+7)/8,(h+7)/8,1); barrier(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
  for(int k=0;k<2;k++){ float x=g->sigma*(k?h/fh:w/fw),y=x*x-.17f; u.sigma[k]=y>.04f?__builtin_sqrtf(y):.2f; int n=(int)(u.sigma[k]*2.5f+1); u.taps[k]=n>20?20:n; }
- D(vkCmdBindPipeline)(c,VK_PIPELINE_BIND_POINT_COMPUTE,b->across); bind(VK_PIPELINE_BIND_POINT_COMPUTE,v[0],VK_IMAGE_LAYOUT_GENERAL,v[1]); D(vkCmdPushConstants)(c,b->lay,both,0,sizeof u,&u); D(vkCmdDispatch)(c,(w+7)/8,(h+7)/8,1); barrier(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT);
+ D(vkCmdBindPipeline)(c,VK_PIPELINE_BIND_POINT_COMPUTE,b->across); bind(VK_PIPELINE_BIND_POINT_COMPUTE,v[0],VK_IMAGE_LAYOUT_GENERAL,v[1]); D(vkCmdPushConstants)(c,b->lay,both,0,sizeof u,&u); D(vkCmdDispatch)(c,(w+7)/8,(h+7)/8,1); barrier(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT);
  // 重放 RenderPass 时若原 pass 含 LOAD_OP_CLEAR，改用 LOAD_OP_LOAD 续画 pass 防止抹掉已绘制的背景/图标并闪黑
  VkRenderPassBeginInfo resume=s.b;
  if(p->cont)resume.renderPass=p->cont;

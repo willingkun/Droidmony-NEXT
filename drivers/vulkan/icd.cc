@@ -310,9 +310,13 @@ API VkResult x_vkQueueSignalReleaseImageOHOS(VkQueue q,u32 n,const VkSemaphore*w
       if(!D(vkCreateSemaphore)(d,&c,nullptr,&s))ephemeral=true; else s=VK_NULL_HANDLE;
     }
   }
+  // 与原版一致：在锁内执行 vkQueueSubmit 与 vkGetSemaphoreFdKHR，保证同一 VkQueue 不发生并发提交违反 Vulkan 规范
+  static Lock submit_l;
+  submit_l.lock();
   VkSubmitInfo b={VK_STRUCTURE_TYPE_SUBMIT_INFO,nullptr,n,w,st,0,nullptr,fd&&s?1u:0u,&s};
   VkResult r=D(vkQueueSubmit)(q,1,&b,VK_NULL_HANDLE);
   if(!r&&fd&&s){ VkSemaphoreGetFdInfoKHR g={VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,nullptr,s,VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT}; r=D(vkGetSemaphoreFdKHR)(d,&g,fd); }
+  submit_l.unlock();
   if(slot_idx>=0){
     l.lock();
     // 提交或导出失败时信号量可能停留在 signaled 状态，销毁槽位避免污染后续复用

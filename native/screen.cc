@@ -85,12 +85,10 @@ static void tell(u32 type,u64 seq){ cl.lock(); if(comp>=0){ DMsg m; memset(&m,0,
 // What the panel shows (its layers with their buffers) can be held, to make a small picture of it: when HarmonyOS' screen is left, sent to sleep or switched off. Nothing of it runs for each picture but the copy of the list.
 // Android 14 on: a picture whose white is brighter than an ordinary white
 static void(*bright)(Tx*,SC*,float,float); static void(*space)(Tx*,SC*,int); static float over[D_MAXL];
-// Android 12+ (API 31) 高刷策略接口：活跃帧请求目标刷率，静态闲置期投 0 Hz 放行 LTPO 硬件自动降刷省电
-static void(*rate_strategy)(Tx*,SC*,float,signed char,signed char);
-static void set_sc_rate(Tx*t,SC*s,float hz,bool force=true){
-  static bool looked;
-  if(!looked){ looked=true; if(void*l=dlopen("libandroid.so",2))rate_strategy=(decltype(rate_strategy))dlsym(l,"ASurfaceTransaction_setFrameRateWithChangeStrategy"); }
-  if(rate_strategy)rate_strategy(t,s,hz,0,force&&hz>0.f?1:0); else ASurfaceTransaction_setFrameRate(t,s,hz,0);
+// 与上游原版一致：仅在图层首次出现或用户主动调整刷新率上限时使用温和的 setFrameRate(compatibility=0)，
+// 禁用 setFrameRateWithChangeStrategy(CHANGE_FRAME_RATE_ALWAYS) 强切，杜绝 OLED/LTPO 面板反复切档引发亮度/PWM 闪屏
+static void set_sc_rate(Tx*t,SC*s,float hz,bool){
+  ASurfaceTransaction_setFrameRate(t,s,hz,0);
 }
 // Android 12+ ADPF (APerformanceHintManager)：将送显线程与同 UID 鸿蒙渲染核心线程（render_service / RSUniRenderThread / composer）
 // 纳入系统性能提示会话，结合性能档位与热状态动态调节目标时长，既防掉帧又杜绝无效满血拉频发热。
@@ -192,12 +190,18 @@ static void paint(Held*q,u32*out,int w,int h){ for(u32 i=0;i<q->n;i++){ DLayer&d
       if(mem){ u32 s[4]={}; for(int j=0;j<9;j++){ float u=(px+(float)(j%3-1)*kx/3)/dw,v0=(py+(float)(j/3-1)*ky/3)/dh; unturn(turn,u,v0); int ux=d.crop[0]+(int)(u*(float)d.crop[2]),uy=d.crop[1]+(int)(v0*(float)d.crop[3]); if(ux<0)ux=0; if(uy<0)uy=0; if(ux>=(int)a.stride)ux=(int)a.stride-1; if(uy>=(int)a.h)uy=(int)a.h-1; u32 v=((u32*)mem)[(size_t)uy*a.stride+(size_t)ux]; if(a.format==0x2b){ s[0]+=v>>2&255; s[1]+=v>>12&255; s[2]+=v>>22&255; s[3]+=(v>>30)*85; } else { s[0]+=v&255; s[1]+=v>>8&255; s[2]+=v>>16&255; s[3]+=v>>24; } } for(int k=0;k<4;k++)c[k]=s[k]/9; if(d.flags&2||a.format==2)c[3]=255; }
       u32 al=(u32)(d.alpha*256),o=out[y*w+x],left=256-(c[3]*al>>8)*256/255,r=0; for(int k=0;k<3;k++){ u32 was=o>>(16-8*k)&255,v=(c[k]*(d.flags&1?c[3]*al/255:al)+was*left)>>8; r|=(v>255?255:v)<<(16-8*k); } out[y*w+x]=r|0xff000000; } } if(mem)AHardwareBuffer_unlock(b->b,nullptr); } }
 struct Flight{ u64 seq; int n; struct{ SC*s; u64 old; int fd; }l[D_MAXL]; };
+static Lk done_l; static u64 done_max;
 static void finish_flight(Flight*f){
   for(int i=0;i<f->n;i++){
     ASurfaceControl_release(f->l[i].s); if(f->l[i].fd>=0)close(f->l[i].fd);
     if(f->l[i].old)buf_drop(f->l[i].old,1,false);
   }
-  tell(D_DONE,f->seq);
+  // 严格保证 D_DONE 单调递增，避免旧帧释放滞后时新帧先报完成导致旧缓冲被提前覆写闪屏
+  bool send=false;
+  done_l.lock();
+  if(f->seq>done_max){ done_max=f->seq; send=true; }
+  done_l.unlock();
+  if(send)tell(D_DONE,f->seq);
   delete f;
 }
 static void wait_flight_fences(Flight*f,int timeout_ms){
@@ -219,7 +223,7 @@ static void wait_flight_fences(Flight*f,int timeout_ms){
     np=left;
   }
 }
-// 独立异步 ReleaseFence 回收队列与线程：避免在 SurfaceFlinger 回调线程池内阻塞 poll() 拖延后续帧提交
+// 独立异步 ReleaseFence 回收队列与线程：严格 FIFO 保序，队列非空时禁止后帧插队提前上报 D_DONE
 static Flight*rq[32]; static u32 rqh,rqt,rq_sig; static Lk rql; static bool rq_on;
 static void quick();
 static void*reaper(void*){
@@ -243,7 +247,17 @@ static void complete(void*p,Stats*st){
     f->l[i].fd=fd;
     if(fd>=0){ pfds[np]={fd,1,0}; idx[np++]=i; }
   }
-  // 先零阻塞探测是否已全部释放：命中则零延迟原地结束，不唤醒额外线程
+  // 队列非空时必须入队严格保序，防止帧 N+1 先完成跳过帧 N 提前释放旧缓冲引起闪屏
+  rql.lock();
+  bool has_backlog=(rqt!=rqh);
+  if(rq_on&&(has_backlog||np>0)&&rqh-rqt<32){
+    rq[rqh++&31]=f;
+    rql.unlock();
+    __atomic_add_fetch(&rq_sig,1,__ATOMIC_RELEASE); syscall(98,&rq_sig,0x81,1,nullptr,nullptr,0);
+    return;
+  }
+  rql.unlock();
+  // 队列已空且已全部就绪才零延迟原地结束
   if(np>0&&poll(pfds,(unsigned long)np,0)>0){
     int left=0;
     for(int i=0;i<np;i++){
@@ -252,19 +266,14 @@ static void complete(void*p,Stats*st){
     }
     np=left;
   }
-  if(np==0){ finish_flight(f); return; }
-  bool queued=false;
-  rql.lock();
-  if(rq_on&&rqh-rqt<32){ rq[rqh++&31]=f; queued=true; }
-  rql.unlock();
-  if(queued){ __atomic_add_fetch(&rq_sig,1,__ATOMIC_RELEASE); syscall(98,&rq_sig,0x81,1,nullptr,nullptr,0); return; }
-  wait_flight_fences(f,100); finish_flight(f);
+  if(np>0)wait_flight_fences(f,100);
+  finish_flight(f);
 }
 // Every picture gets a refresh of the panel of its own. Given to Android as soon as they were finished, a fifth of the pictures of a fluent movement came in pairs for the
 // same refresh: Android dropped the first of the two and the next refresh had none.
-// 保证前置裕量至少为 l/2：t - l/3 恒大于 now + l/6，杜绝目标显示时间跌入过去并在相邻帧间大幅跳动
+// 恢复原版稳健的前置裕量（at = now + 0.75*l, return t - 0.5*l），杜绝目标显示时间频繁在 0 与 t-l/3 之间跳变引起抖闪
 static u64 beat_at,beat_len=8333333,slot;
-static u64 next_slot(){ timespec x; clock_gettime(1,&x); u64 now=(u64)x.s*1000000000+(u64)x.n,l=__atomic_load_n(&beat_len,__ATOMIC_RELAXED),b=__atomic_load_n(&beat_at,__ATOMIC_RELAXED),at=now+l/2; if(!b||now>b+1000000000)return 0; u64 t=b+(at>b?(at-b+l-1)/l:0)*l; if(slot&&now>slot+l*3)slot=0; if(t<slot+l/2)t+=l*((slot+l/2-t)/l+1); if(t>at+l*2)t=at; slot=t; return t>now+l/3?t-l/3:0; }
+static u64 next_slot(){ timespec x; clock_gettime(1,&x); u64 now=(u64)x.s*1000000000+(u64)x.n,l=__atomic_load_n(&beat_len,__ATOMIC_RELAXED),b=__atomic_load_n(&beat_at,__ATOMIC_RELAXED),at=now+l*3/4; if(!b||now>b+1000000000)return 0; u64 t=b+(at>b?(at-b+l-1)/l:0)*l; if(t<slot+l/2)t+=l*((slot+l/2-t)/l+1); if(t>at+l*3)t=at; slot=t; return t-l/2; }
 static Viewport viewport;
 static bool layer(Tx*t,u32 i,const DLayer&d,int*fence,bool need_rate=false,float want_hz=0){
   SC*s=sc[i]; ARect dst=viewport.place({d.dst[0],d.dst[1],d.dst[0]+d.dst[2],d.dst[1]+d.dst[3]});
@@ -301,7 +310,9 @@ static void show(DMsg&m,int*fds,int nf){
       if(r<=0)break;
       int left=0;
       for(int i=0;i<np;i++){
-        if(pfds[i].rev){ close(fds[idx[i]]); fds[idx[i]]=-1; }
+        // 仅在确认 POLLIN 就绪且无 POLLERR/POLLHUP/POLLNVAL 时关闭并传 -1；异常或超时原样交给 SurfaceFlinger
+        if((pfds[i].rev&1)&&!(pfds[i].rev&(8|16|32))){ close(fds[idx[i]]); fds[idx[i]]=-1; }
+        else if(pfds[i].rev&(8|16|32)){ /* 保留 fd 交给 SurfaceFlinger 处理 */ }
         else { pfds[left]=pfds[i]; idx[left]=idx[i]; left++; }
       }
       np=left;
@@ -367,38 +378,20 @@ static void*beat_looper; static u32 beat_armed;
 static void beat_wake(){ void*lp=__atomic_load_n(&beat_looper,__ATOMIC_ACQUIRE); if(lp)ALooper_wake(lp); }
 static bool cached();
 static bool allow_ltpo_relax(){
-  // 性能模式、显式稳帧模式或非 Mali（部分高通 LTPO 面板频繁 0↔120Hz 切档闪屏）禁用静止期归零
-  return __atomic_load_n(&perf_mode,__ATOMIC_RELAXED)!=1 && __atomic_load_n(&steady_mode,__ATOMIC_RELAXED)==0 && cached();
+  // 禁用静止期 0 Hz 归零：原版从未投 0 Hz，归零后恢复强切 120 Hz 是 OLED/LTPO 面板频闪主因
+  return false;
 }
 static void ltpo_relax(){
-  if(!allow_ltpo_relax())return;
-  sl.lock();
-  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)){
-    Tx*t=ASurfaceTransaction_create();
-    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],0.f,false);
-    ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
-    __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE);
-  }
-  sl.unlock();
+  return;
 }
 static void beat(u64 t,void*c){
   bool vis=__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE);
   bool un=__atomic_load_n(&unseen,__ATOMIC_ACQUIRE);
-  // 首帧到达前始终保持 VSync，杜绝开机过渡期因 D_VSYNC_CTL(0) 门控错位永久停帧
-  bool no_pic=__atomic_load_n(&frames,__ATOMIC_RELAXED)==0;
-  bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0||no_pic;
   if(!vis&&!un){
     __atomic_store_n(&beat_armed,0,__ATOMIC_RELEASE);
     return;
   }
-  if(!un){
-    if(vw)vsync_tail=3;
-    else if(vsync_tail>0)vsync_tail--;
-    else {
-      __atomic_store_n(&beat_armed,0,__ATOMIC_RELEASE);
-      return;
-    }
-  }
+  // 与原版一致：可见亮屏期间保持连续稳定的 Choreographer 节拍，不再随 D_VSYNC_CTL 频繁停启导致相位漂移
   AChoreographer_postFrameCallback64(c,beat,c);
   u64 prev=__atomic_load_n(&beat_at,__ATOMIC_RELAXED); u64 d=prev&&t>prev?t-prev:0;
   if(d>4000000&&d<36000000){ u64 cur=__atomic_load_n(&beat_len,__ATOMIC_RELAXED); u64 diff=d>cur?d-cur:cur-d; u64 next=diff*6<cur?(cur*3+d)/4:d; __atomic_store_n(&beat_len,next,__ATOMIC_RELAXED); }
@@ -410,7 +403,7 @@ static void beat(u64 t,void*c){
   bool fire=false;
   if(!want||want>=per){ acc=0; fire=true; }
   else { acc+=want; if(acc>=per){ acc-=per; fire=true; } }
-  if((un||(vis&&vw))&&fire)tell(D_VSYNC,t);
+  if((un||vis)&&fire)tell(D_VSYNC,t);
 }
 // Hardly any work, but the picture waits for it: like Android's own display threads (nice -8)
 static void quick(){ syscall(140,0,0,-8); }
@@ -420,22 +413,12 @@ static void*beats(void*){
   for(;;){
     bool vis=__atomic_load_n(&visible,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&off,__ATOMIC_ACQUIRE);
     bool un=__atomic_load_n(&unseen,__ATOMIC_ACQUIRE);
-    bool no_pic=__atomic_load_n(&frames,__ATOMIC_RELAXED)==0;
-    bool vw=__atomic_load_n(&vsync_wanted,__ATOMIC_ACQUIRE)!=0||no_pic;
-    bool need_beat=un||(vis&&vw);
+    bool need_beat=un||vis;
     if(need_beat&&!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)){
       __atomic_store_n(&beat_armed,1,__ATOMIC_RELEASE);
       AChoreographer_postFrameCallback64(c,beat,c);
     }
-    int wait_ms=-1;
-    // 静止释放高刷等待放宽至 3000 ms，避免频繁 LTPO 切档引起闪屏或掉帧锁 60 Hz
-    if(!__atomic_load_n(&beat_armed,__ATOMIC_ACQUIRE)&&vis&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&(pace==0||pace>=60)&&allow_ltpo_relax()){
-      timespec x; clock_gettime(1,&x); u64 now_ns=(u64)x.s*1000000000+(u64)x.n;
-      u64 last=__atomic_load_n(&last_show_ns,__ATOMIC_ACQUIRE);
-      if(now_ns>=last+3000000000ull)ltpo_relax();
-      else wait_ms=(int)((last+3000000000ull-now_ns)/1000000ull)+10;
-    }
-    ALooper_pollOnce(wait_ms,nullptr,nullptr,nullptr);
+    ALooper_pollOnce(-1,nullptr,nullptr,nullptr);
   }
   return nullptr;
 }
@@ -551,7 +534,7 @@ J int Java_moe_n4tsu_ash_Main_asleep(void*,void*){ return __atomic_load_n(&off,_
 // waits until it changes
 J int Java_moe_n4tsu_ash_Main_brightness(void*,void*){ u64 o; read(LF,&o,8); return __atomic_load_n(&lit_n,__ATOMIC_ACQUIRE); }
 // HarmonyOS has ended: nobody will ask for its buffers again
-J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); sl.lock(); now_n=0; __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); sl.unlock(); adpf.l.lock(); adpf_close_locked(); adpf.last_frame_ns=0; adpf.l.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); __atomic_store_n(&off,0,__ATOMIC_RELEASE); __atomic_store_n(&vsync_wanted,1,__ATOMIC_RELEASE); lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
+J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); done_l.lock(); done_max=0; done_l.unlock(); sl.lock(); now_n=0; __atomic_store_n(&ltpo_active,0,__ATOMIC_RELEASE); sl.unlock(); adpf.l.lock(); adpf_close_locked(); adpf.last_frame_ns=0; adpf.l.unlock(); bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); __atomic_store_n(&off,0,__ATOMIC_RELEASE); __atomic_store_n(&vsync_wanted,1,__ATOMIC_RELEASE); lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
 J void Java_moe_n4tsu_ash_Main_senCatalog(void**env,void*,void*types,void*ranges,void*res,void*powers,void*minUs,void*maxUs,int count){
   if(count<0)count=0; if(count>SEN_MAX)count=SEN_MAX;
   int ty[SEN_MAX],mn[SEN_MAX],mx[SEN_MAX]; float rg[SEN_MAX],rs[SEN_MAX],pw[SEN_MAX];
@@ -640,11 +623,12 @@ J void Java_moe_n4tsu_ash_Main_rate(void*,void*,int hz){
   if(hz<30||hz>240)return;
   sl.lock();
   if(hz>HZ)HZ=hz;
-  if(pace>=60||pace==0)pace=hz;
-  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)){
+  // 忽略系统 LTPO 瞬态低刷（<60 Hz）覆盖主屏 pace，且只要收到 >=60 Hz 即可恢复，杜绝锁死在 30 Hz
+  if(hz>=60&&pace!=30)pace=hz;
+  if(visible&&root&&__atomic_load_n(&ltpo_active,__ATOMIC_ACQUIRE)&&pace!=30){
     float eh=(float)eff_hz();
     Tx*t=ASurfaceTransaction_create();
-    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],eh,true);
+    for(int i=0;i<D_MAXL;i++)if(shown[i]&&sc[i])set_sc_rate(t,sc[i],eh,false);
     ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
   }
   sl.unlock();
