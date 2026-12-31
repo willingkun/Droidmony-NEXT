@@ -442,7 +442,11 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     String bs = "/sys_prod/variant/region_comm/china/resource/media/audio/animationsounds/bootSound.ogg"; int hdr = conf.on("hdr") && android.os.Build.VERSION.SDK_INT >= 34 ? 1 : 0; boolean wd = conf.on(droidmony.Settings.WIRELESS_DEBUG); String hdcTcp = wd ? "enable" : "disable";
     // 对齐 hdcd.cfg/hdc.para 真实参数键，修复新装机或重置后 persist.hdc.mode.tcp 仍为 disable 导致轻启商店无法直装
     String hdcParams = "const.msh.hdc_tcp=" + hdcTcp + "\npersist.hdc.mode.tcp=" + hdcTcp + "\npersist.hdc.control=" + (wd ? "true" : "false") + "\npersist.hdc.control.shell=" + (wd ? "true" : "false") + "\npersist.hdc.control.file=" + (wd ? "true" : "false") + "\npersist.hdc.control.fport=" + (wd ? "true" : "false") + "\n";
-    if (new File(root, "sys_prod/etc/param").isDirectory()) put(new File(root, "sys_prod/etc/param/msh.para"), "const.bootanimation.bootsound=15\npersist.graphic.bootsound.enabled=1\n" + (pc ? "" : "const.sys.radio.vendorlib.path=/vendor/lib64/libmsh_ril.z.so\n") + "const.graphics.rgba_1010108_supported=false\npersist.sys.graphic.hdrimage.enabled=" + hdr + "\npersist.sys.graphic.hdrvideo.enabled=" + hdr + "\n" + hdcParams + Store.read(Store.parameters(this, id)));
+    if (new File(root, "sys_prod/etc/param").isDirectory()) {
+      String params = droidmony.Graphics.INSTANCE.bootParameters(pc, Limits.INSTANCE.getMaliJm(),
+          Build.HARDWARE, Build.SOC_MODEL, Store.read(Store.parameters(this, id)));
+      put(new File(root, "sys_prod/etc/param/msh.para"), "const.bootanimation.bootsound=15\npersist.graphic.bootsound.enabled=1\n" + (pc ? "" : "const.sys.radio.vendorlib.path=/vendor/lib64/libmsh_ril.z.so\n") + "const.graphics.rgba_1010108_supported=false\npersist.sys.graphic.hdrimage.enabled=" + hdr + "\npersist.sys.graphic.hdrvideo.enabled=" + hdr + "\n" + hdcParams + params);
+    }
     applyHilogTune();
     f = new File(root, "sys_prod/etc/bootanimation/bootanimation_custom_config.json"); if (f.exists() && new File(root + bs).exists()) java.nio.file.Files.write(f.toPath(), new String(java.nio.file.Files.readAllBytes(f.toPath())).replaceAll("(\"cust.bootanimation.sounds\"\\s*:\\s*\")\"", "$1" + bs + "\"").getBytes());
     // recordings without the treatment made for the microphones of Huawei's own machines: it makes the sound of a room ten to twenty times louder
